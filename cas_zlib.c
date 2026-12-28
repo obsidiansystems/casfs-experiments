@@ -216,8 +216,14 @@ int casfs_inflate_stream(z_stream *stream)
 
 	for (;;) {
 		rc = zlib_inflate(stream, Z_NO_FLUSH);
-		if (rc == Z_STREAM_END)
+		if (rc == Z_STREAM_END) {
+			/*
+			 * Ignore what follows. Callers go on for as long as
+			 * there is input, and nothing would consume this.
+			 */
+			stream->avail_in = 0;
 			break;
+		}
 
 		if (unlikely(rc != Z_OK))
 			break;
