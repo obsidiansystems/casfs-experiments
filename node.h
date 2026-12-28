@@ -315,9 +315,9 @@ extern int cas_dir_set_deeptree(struct dentry *dentry,
 				const struct cas_hash *hash);
 extern int cas_get_mode_from_type(enum cas_object_type type, int *mode);
 extern int cas_get_type_from_mode(int mode, enum cas_object_type *type);
-extern int cas_get_dir_list_hash(struct cas_node *node, struct cas_hash *hash);
+extern void cas_get_dir_list_hash(struct cas_node *node, struct cas_hash *hash);
 extern int cas_dir_snapshot(struct dentry *dentry);
-extern int cas_dir_snapshot_list(struct cas_node *node);
+extern void cas_dir_snapshot_list(struct cas_node *node);
 
 extern struct dentry *cas_lookup(struct inode *dir, struct dentry *dentry,
 				 unsigned int flags);

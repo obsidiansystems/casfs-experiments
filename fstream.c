@@ -3,7 +3,6 @@
  * Copyright (C) 2024 Google LLC
  */
 
-#include <crypto/hash.h>
 #include <linux/zlib.h>
 #include <linux/vmalloc.h>
 #include <linux/slab.h>
@@ -43,7 +42,7 @@ struct cas_fstream {
 
 			// Hash write data
 			bool hash;
-			struct shash_desc *desc;
+			struct sha1_ctx *sha1;
 		};
 	};
 };
@@ -66,24 +65,11 @@ static struct cas_fstream *cas_fstream_alloc(bool compressed)
 
 static int cas_fstream_add_hash(struct cas_fstream *stream)
 {
-	struct shash_desc *desc;
-	int descsize;
-	int err;
-
-	descsize = crypto_shash_descsize(cas_sha1_tfm);
-	desc = kmalloc(descsize + sizeof(*desc), GFP_KERNEL);
-	if (unlikely(!desc))
+	stream->sha1 = kmalloc(sizeof(*stream->sha1), GFP_KERNEL);
+	if (unlikely(!stream->sha1))
 		return -ENOMEM;
 
-	desc->tfm = cas_sha1_tfm;
-
-	err = crypto_shash_init(desc);
-	if (unlikely(err)) {
-		kfree(desc);
-		return err;
-	}
-
-	stream->desc = desc;
+	sha1_init(stream->sha1);
 	return 0;
 }
 
@@ -100,10 +86,7 @@ void cas_fstream_destroy(struct cas_fstream *f)
 			dput(f->dentry);
 		}
 
-		if (f->desc) {
-			shash_desc_zero(f->desc);
-			kfree(f->desc);
-		}
+		kfree(f->sha1);
 
 		zlib_deflateEnd(f->zstream);
 	} else {
@@ -335,7 +318,6 @@ int cas_fstream_commit_tree_meta(struct cas_fstream *f,
 int cas_fstream_close(struct cas_fstream *f)
 {
 	int err = 0;
-	int hash_err = 0;
 
 	if (!f->filp)
 		return 0;
@@ -343,14 +325,13 @@ int cas_fstream_close(struct cas_fstream *f)
 	err = filp_close(f->filp, NULL);
 	f->filp = NULL;
 
-	if (f->write && f->hash && f->desc) {
-		hash_err = crypto_shash_final(f->desc, f->h.bytes);
-		shash_desc_zero(f->desc);
-		kfree(f->desc);
-		f->desc = NULL;
+	if (f->write && f->hash && f->sha1) {
+		sha1_final(f->sha1, f->h.bytes);
+		kfree(f->sha1);
+		f->sha1 = NULL;
 	}
 
-	return err ? err : hash_err;
+	return err;
 }
 
 size_t cas_fstream_file_len(struct cas_fstream *f)
@@ -569,14 +550,8 @@ static int cas_fstream_write_compressed(struct cas_fstream *f, const char *buf,
 		f->d_len = f->zstream->total_in;
 
 		// Update the hash using uncompressed data consumed by deflation.
-		if (f->hash && f->desc && in_bytes > 0) {
-			rc = crypto_shash_update(f->desc, buf + read, in_bytes);
-			if (rc) {
-				pr_err("crypto_shash_update failed for file %pD\n",
-				       f->filp);
-				return rc;
-			}
-		}
+		if (f->hash && f->sha1 && in_bytes > 0)
+			sha1_update(f->sha1, buf + read, in_bytes);
 		read += in_bytes;
 
 		len_out = PAGE_SIZE - f->zstream->avail_out;
@@ -615,11 +590,8 @@ static int cas_fstream_write_direct(struct cas_fstream *f, const char *buf,
 		}
 		f->f_len += n;
 		f->d_len += n;
-		if (f->hash && f->desc) {
-			err = crypto_shash_update(f->desc, buf + written, n);
-			if (err)
-				break;
-		}
+		if (f->hash && f->sha1)
+			sha1_update(f->sha1, buf + written, n);
 	}
 	return err;
 }

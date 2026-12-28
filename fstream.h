@@ -7,7 +7,6 @@
 #define _CASFS_FSTREAM_H_
 
 #include <linux/fs.h>
-#include <linux/crypto.h>
 #include "provider.h"
 #include "hash.h"
 

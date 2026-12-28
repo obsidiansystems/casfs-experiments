@@ -611,9 +611,7 @@ static int cas_xattr_get_dir_list_hash(struct dentry *dentry,
 	switch (node->type) {
 	case CAS_TYPE_COMMIT:
 	case CAS_TYPE_DIR:
-		err = cas_get_dir_list_hash(node, &hash);
-		if (unlikely(err))
-			return err;
+		cas_get_dir_list_hash(node, &hash);
 
 		if (!size)
 			buf = NULL;

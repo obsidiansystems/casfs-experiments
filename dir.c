@@ -13,8 +13,6 @@
 #include <linux/atomic.h>
 #include <linux/ratelimit.h>
 #include <linux/namei.h>
-#include <linux/crypto.h>
-#include <crypto/hash.h>
 #include "dir_rb_tree.h"
 #include "casfs.h"
 #include "node.h"
@@ -984,9 +982,7 @@ int cas_symlink(struct mnt_idmap_type *mnt_userns, struct inode *dir,
 	pr_debug("%s (%llu,%20phN,\"%pd\", \"%s\")\n", __func__,
 		 (unsigned long long)dir->i_ino, &dir_node->hash, dentry, link);
 
-	err = cas_hash_blob(link, strlen(link), &hash);
-	if (unlikely(err))
-		goto out_err;
+	cas_hash_blob(link, strlen(link), &hash);
 
 	err = cas_fs_new_blob(fs, &hash, link, strlen(link));
 	if (unlikely(err))
@@ -1275,54 +1271,36 @@ static int cas_dir_open(struct inode *inode, struct file *file)
 	return dcache_dir_open(inode, file);
 }
 
-int cas_dir_snapshot_list(struct cas_node *node)
+void cas_dir_snapshot_list(struct cas_node *node)
 {
-	SHASH_DESC_ON_STACK(desc, cas_sha1_tfm);
-	int err;
+	struct sha1_ctx ctx;
 	struct cas_rb_node *n;
 
 	if (node->valid_dir_list_hash)
-		return 0;
+		return;
 
-	desc->tfm = cas_sha1_tfm;
-
-	err = crypto_shash_init(desc);
-	if (unlikely(err))
-		return err;
+	sha1_init(&ctx);
 
 	for (struct rb_node *rb_node = rb_first(&node->entries); rb_node;
 	     rb_node = rb_next(rb_node)) {
 		n = rb_entry(rb_node, struct cas_rb_node, rb_node);
 
-		err = crypto_shash_update(desc, n->key, n->name_len);
-		if (unlikely(err))
-			goto out;
-
-		err = crypto_shash_update(desc, "\0", 1);
-		if (unlikely(err))
-			goto out;
+		sha1_update(&ctx, n->key, n->name_len);
+		sha1_update(&ctx, "\0", 1);
 	}
 
-	err = crypto_shash_final(desc, node->dir_list_hash.bytes);
-	if (likely(!err))
-		node->valid_dir_list_hash = true;
-
-out:
-	shash_desc_zero(desc);
-	return err;
+	sha1_final(&ctx, node->dir_list_hash.bytes);
+	node->valid_dir_list_hash = true;
 }
 
-int cas_get_dir_list_hash(struct cas_node *node, struct cas_hash *hash)
+void cas_get_dir_list_hash(struct cas_node *node, struct cas_hash *hash)
 {
-	int err;
 	struct inode *inode = CAS_TO_INODE(node);
 
 	cas_lock_node(inode);
-	err = cas_dir_snapshot_list(node);
-	if (likely(!err))
-		*hash = node->dir_list_hash;
+	cas_dir_snapshot_list(node);
+	*hash = node->dir_list_hash;
 	cas_unlock_node(inode);
-	return err;
 }
 
 static int cas_dir_iterate(struct file *file, struct dir_context *ctx)

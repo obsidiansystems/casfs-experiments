@@ -6,14 +6,10 @@
 #include <linux/fs.h>
 #include <linux/kernel.h>
 #include <linux/slab.h>
-#include <linux/crypto.h>
-#include <crypto/hash.h>
 #include "hash.h"
 #include "casfs.h"
 
 #define MAX_HEADER_SIZE 32
-
-struct crypto_shash *cas_sha1_tfm;
 
 const char *cas_zero_hash_hex = "0000000000000000000000000000000000000000";
 const struct cas_hash cas_zero_hash = {
@@ -36,24 +32,6 @@ const struct cas_hash cas_empty_dir_hash = {
 
 const u8 cas_empty_dir_content[] = { 0x74, 0x72, 0x65, 0x65, 0x20, 0x30, 0x00 };
 const int cas_empty_dir_content_len = sizeof(cas_empty_dir_content);
-
-int cas_hash_init(void)
-{
-	cas_sha1_tfm = crypto_alloc_shash("sha1", 0, 0);
-	if (IS_ERR(cas_sha1_tfm)) {
-		pr_err("casfs: failed to allocate sha1 tfm\n");
-		return PTR_ERR(cas_sha1_tfm);
-	}
-	return 0;
-}
-
-void cas_hash_exit(void)
-{
-	if (cas_sha1_tfm) {
-		crypto_free_shash(cas_sha1_tfm);
-		cas_sha1_tfm = NULL;
-	}
-}
 
 static inline u8 from_hex(u8 c)
 {
@@ -118,54 +96,31 @@ char *cas_hash_to_hex(const struct cas_hash *h)
 	return buf;
 }
 
-int cas_hash_bytes(const void *buf, ssize_t len, struct cas_hash *h)
+void cas_hash_bytes(const void *buf, ssize_t len, struct cas_hash *h)
 {
-	SHASH_DESC_ON_STACK(desc, cas_sha1_tfm);
-	int err;
-
-	desc->tfm = cas_sha1_tfm;
-
-	err = crypto_shash_digest(desc, buf, len, h->bytes);
-	shash_desc_zero(desc);
-
-	return err;
+	sha1(buf, len, h->bytes);
 }
 
-int cas_hash_blob(const void *buf, ssize_t len, struct cas_hash *h)
+void cas_hash_blob(const void *buf, ssize_t len, struct cas_hash *h)
 {
-	SHASH_DESC_ON_STACK(desc, cas_sha1_tfm);
+	struct sha1_ctx ctx;
 	char header[MAX_HEADER_SIZE];
-	int hn, err;
+	int hn;
 
-	desc->tfm = cas_sha1_tfm;
-
-	err = crypto_shash_init(desc);
-	if (err)
-		return err;
-
+	sha1_init(&ctx);
 	hn = snprintf(header, MAX_HEADER_SIZE, "blob %zd", len);
-	err = crypto_shash_update(desc, header, hn + 1);
-	if (err)
-		goto out;
-
-	err = crypto_shash_update(desc, buf, len);
-	if (err)
-		goto out;
-
-	err = crypto_shash_final(desc, h->bytes);
-
-out:
-	shash_desc_zero(desc);
-	return err;
+	sha1_update(&ctx, header, hn + 1);
+	sha1_update(&ctx, buf, len);
+	sha1_final(&ctx, h->bytes);
 }
 
 int cas_hash_file(struct file *file, struct cas_hash *h, loff_t *size,
 		  bool is_blob)
 {
-	SHASH_DESC_ON_STACK(desc, cas_sha1_tfm);
+	struct sha1_ctx ctx;
 	char header[MAX_HEADER_SIZE];
 	char *buf;
-	int hn, err;
+	int hn, err = 0;
 	loff_t len = i_size_read(file_inode(file)), offset, n;
 
 	offset = vfs_llseek(file, 0, SEEK_SET);
@@ -176,17 +131,11 @@ int cas_hash_file(struct file *file, struct cas_hash *h, loff_t *size,
 	if (unlikely(!buf))
 		return -ENOMEM;
 
-	desc->tfm = cas_sha1_tfm;
-
-	err = crypto_shash_init(desc);
-	if (unlikely(err))
-		goto free_page;
+	sha1_init(&ctx);
 
 	if (is_blob) {
 		hn = snprintf(header, MAX_HEADER_SIZE, "blob %lld", len);
-		err = crypto_shash_update(desc, header, hn + 1);
-		if (err)
-			goto out;
+		sha1_update(&ctx, header, hn + 1);
 	}
 
 	for (offset = 0; offset < len;) {
@@ -196,18 +145,13 @@ int cas_hash_file(struct file *file, struct cas_hash *h, loff_t *size,
 			err = n < 0 ? n : -EIO;
 			goto out;
 		}
-		err = crypto_shash_update(desc, buf, n);
-		if (err)
-			goto out;
+		sha1_update(&ctx, buf, n);
 	}
 
-	err = crypto_shash_final(desc, h->bytes);
-	if (likely(!err))
-		*size = len;
+	sha1_final(&ctx, h->bytes);
+	*size = len;
 
 out:
-	shash_desc_zero(desc);
-free_page:
 	free_page((unsigned long)buf);
 	return err;
 }

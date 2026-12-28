@@ -6,6 +6,7 @@
 #ifndef _CASFS_HASH_H_
 #define _CASFS_HASH_H_
 
+#include <crypto/sha1.h>
 #include "common.h"
 
 #define CASFS_HASH_LEN 20
@@ -15,9 +16,6 @@ struct cas_hash {
 	u8 bytes[CASFS_HASH_LEN];
 };
 
-int cas_hash_init(void);
-void cas_hash_exit(void);
-extern struct crypto_shash *cas_sha1_tfm;
 extern const char *cas_zero_hash_hex;
 extern const struct cas_hash cas_zero_hash;
 
@@ -42,8 +40,8 @@ extern int cas_hash_from_hex(const char *hex, int len, struct cas_hash *h);
 extern char *cas_hash_to_hex(const struct cas_hash *h);
 extern void cas_hash_fill_hex(const struct cas_hash *h, char *buf);
 
-extern int cas_hash_bytes(const void *buf, ssize_t len, struct cas_hash *h);
-extern int cas_hash_blob(const void *buf, ssize_t len, struct cas_hash *h);
+extern void cas_hash_bytes(const void *buf, ssize_t len, struct cas_hash *h);
+extern void cas_hash_blob(const void *buf, ssize_t len, struct cas_hash *h);
 extern int cas_hash_file(struct file *file, struct cas_hash *h, loff_t *size,
 			 bool is_blob);
 

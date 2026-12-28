@@ -62,10 +62,6 @@ static int __init casfs_init(void)
 	if (casfs_max_git_pools <= 0)
 		casfs_max_git_pools = min_t(unsigned int, num_online_cpus(), 8);
 
-	ret = cas_hash_init();
-	if (ret)
-		return ret;
-
 	atomic_set(&casfs_mount_slots, casfs_max_mounts);
 
 	memset(&casfs_ctx, 0, sizeof(struct casfs_module_context));
@@ -95,7 +91,6 @@ out_cleanup:
 	ida_destroy(&casfs_instance_ida);
 	debugfs_remove_recursive(casfs_ctx.debugfs_root);
 	casfs_sysfs_module_exit();
-	cas_hash_exit();
 	return ret;
 }
 
@@ -111,8 +106,6 @@ static void __exit casfs_exit(void)
 
 	debugfs_remove_recursive(casfs_ctx.debugfs_root);
 	casfs_sysfs_module_exit();
-
-	cas_hash_exit();
 
 	if (likely(ret == 0))
 		pr_notice("Successfully unregistered\n");

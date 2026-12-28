@@ -209,10 +209,7 @@ void tap_readdir(struct tap_ctrl *ctrl, struct cas_node *node, struct file *f)
 	if (IS_ERR(tap_data))
 		goto out;
 
-	if (cas_dir_snapshot_list(node)) {
-		tap_data_free(tap_data);
-		goto out; // TODO add to session level failure
-	}
+	cas_dir_snapshot_list(node);
 
 	tap_data->hash = node->dir_list_hash;
 	tap_data->size = 0;
