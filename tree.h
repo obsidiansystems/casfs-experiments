@@ -15,18 +15,22 @@ struct cas_dir_entry {
 	int64_t size;
 };
 
-struct cas_tree *cas_tree_create(struct cas_fs *fs);
-struct cas_tree *cas_tree_open(struct cas_fs *fs, struct cas_hash *hash);
-
+/* Read a tree. */
+struct cas_tree *cas_tree_open(struct cas_fs *fs, const struct cas_hash *hash);
 void cas_tree_destroy(struct cas_tree *tree);
 
-int cas_tree_encode(struct cas_tree *tree, struct cas_node *node);
-int cas_tree_commit(struct cas_tree *tree, struct cas_fs *fs);
-void cas_tree_hash(struct cas_tree *tree, struct cas_hash *hash);
-
-int cas_tree_len(struct cas_tree *tree);
-
+u64 cas_tree_len(const struct cas_tree *tree);
+size_t cas_tree_entry_count(const struct cas_tree *tree);
 int cas_tree_next_entry(struct cas_tree *tree, struct cas_dir_entry *e);
-size_t cas_tree_entry_count(struct cas_tree *tree);
+
+/*
+ * Store the tree of a locked directory, unless its hash is still old_hash.
+ * Returns 1 if a tree was stored, and sets its hash and its size.
+ */
+int cas_tree_store(struct cas_fs *fs, struct cas_node *dir,
+		   const struct cas_hash *old_hash, struct cas_hash *hash,
+		   u64 *len);
+
+int cas_tree_store_empty(struct cas_store *store);
 
 #endif /* _CASFS_TREE_H_ */

@@ -22,7 +22,6 @@ extern const struct cas_hash cas_empty_file_hash;
 
 extern const struct cas_hash cas_empty_dir_hash;
 
-extern const u8 cas_empty_dir_content[];
 extern const int cas_empty_dir_content_len;
 
 static inline int cas_hash_cmp(const struct cas_hash *h1,

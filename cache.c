@@ -6,7 +6,7 @@
 #include <uapi/linux/stat.h>
 #include <linux/fs.h>
 #include <linux/namei.h>
-#include "fstream.h"
+#include "tree.h"
 #include "casfs.h"
 #include "cache.h"
 #include "compat.h"
@@ -550,25 +550,6 @@ static int cas_store_write_to_tmp(struct cas_store *store, const void *buf,
 	return err;
 }
 
-static int cas_store_put_meta(struct cas_store *store,
-			      const struct cas_hash *hash, const char *meta,
-			      const void *buf, size_t len)
-{
-	int err;
-	struct dentry *dentry;
-
-	err = cas_store_write_to_tmp(store, buf, len, &dentry);
-	if (unlikely(err))
-		return err;
-
-	err = cas_store_put_meta_file(store, hash, meta, dentry);
-	if (unlikely(err))
-		cas_scratch_remove(store->scratch, dentry);
-
-	dput(dentry);
-	return err;
-}
-
 int cas_store_put_bytes(struct cas_store *store, const struct cas_hash *hash,
 			const void *buf, size_t len)
 {
@@ -584,27 +565,6 @@ int cas_store_put_bytes(struct cas_store *store, const struct cas_hash *hash,
 		cas_scratch_remove(store->scratch, dentry);
 
 	dput(dentry);
-	return err;
-}
-
-static int cas_store_put_empty_tree(struct cas_store *store)
-{
-	int err;
-	struct cas_fstream *stream = cas_fstream_create_compressed(store, true);
-
-	if (IS_ERR(stream))
-		return PTR_ERR(stream);
-
-	err = cas_fstream_write(stream, cas_empty_dir_content,
-				cas_empty_dir_content_len);
-	if (likely(!err))
-		err = cas_fstream_flush(stream);
-	if (likely(!err))
-		err = cas_fstream_close(stream);
-	if (likely(!err))
-		err = cas_fstream_commit(stream);
-
-	cas_fstream_destroy(stream);
 	return err;
 }
 
@@ -637,12 +597,7 @@ int cas_cache_init(const char *dir, struct cas_cache *cache,
 	if (unlikely(err))
 		goto out_destroy_blobs;
 
-	err = cas_store_put_empty_tree(&cache->objects);
-	if (unlikely(err))
-		goto out_destroy_objects;
-
-	err = cas_store_put_meta(&cache->objects, &cas_empty_dir_hash,
-				 CAS_TREE_META, NULL, 0);
+	err = cas_tree_store_empty(&cache->objects);
 	if (unlikely(err))
 		goto out_destroy_objects;
 

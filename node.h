@@ -133,15 +133,6 @@ static inline bool cas_type_is_symlink(enum cas_object_type type)
 	return type == CAS_TYPE_SYMLINK;
 }
 
-#define CAS_ENT_MODE_REG 0100644
-#define CAS_ENT_MODE_REG_EXEC 0100755
-#define CAS_ENT_MODE_DIR 040000
-#define CAS_ENT_MODE_COMMIT 0160000
-#define CAS_ENT_MODE_SYMLINK 0120000
-#define CAS_ENT_MODE_FIFO 0140000
-#define CAS_ENT_MODE_SOCKET 0170000
-#define CAS_ENT_MODE_DEEPTREE 0210000
-
 struct cas_node {
 	struct inode inode;
 	enum cas_object_type type;
@@ -313,8 +304,6 @@ extern int cas_force_dir_hash(struct dentry *dentry,
 			      const struct cas_hash *hash);
 extern int cas_dir_set_deeptree(struct dentry *dentry,
 				const struct cas_hash *hash);
-extern int cas_get_mode_from_type(enum cas_object_type type, int *mode);
-extern int cas_get_type_from_mode(int mode, enum cas_object_type *type);
 extern void cas_get_dir_list_hash(struct cas_node *node, struct cas_hash *hash);
 extern int cas_dir_snapshot(struct dentry *dentry);
 extern void cas_dir_snapshot_list(struct cas_node *node);

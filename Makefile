@@ -44,13 +44,11 @@ root_objs := \
 	cas_zlib.o \
 	dir.o \
 	dir_ioctl.o \
-	tree.o \
-	deeptree.o \
-	fstream.o \
 	dir_rb_tree.o \
 	file.o \
 	blob.o \
 	fs.o \
+	helpers.o \
 	kcasfs.o \
 	node.o \
 	provider.o \

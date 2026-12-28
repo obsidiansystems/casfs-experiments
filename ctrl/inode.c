@@ -36,7 +36,6 @@
 #include "inode.h"
 #include "tap/inode.h"
 #include "git/inode.h"
-#include "../fstream.h"
 #include "../compat.h"
 #include "../compat_inode.h"
 

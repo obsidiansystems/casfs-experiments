@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-2.0
+
+//! Types of objects.
+
+use kernel::prelude::*;
+
+/// `enum cas_object_type`
+///
+/// This is not a Rust `enum`, because the values come from C.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ObjectType(c_uint);
+
+/// The types, with the modes that stand for them in trees.
+const MODES: [(ObjectType, u32); 8] = [
+    (ObjectType::REG, 0o100644),
+    (ObjectType::REG_EXEC, 0o100755),
+    (ObjectType::DIR, 0o040000),
+    (ObjectType::COMMIT, 0o160000),
+    (ObjectType::SYMLINK, 0o120000),
+    (ObjectType::FIFO, 0o140000),
+    (ObjectType::SOCKET, 0o170000),
+    (ObjectType::DEEPTREE, 0o210000),
+];
+
+impl ObjectType {
+    pub(crate) const REG: Self = Self(0);
+    pub(crate) const REG_EXEC: Self = Self(1);
+    pub(crate) const DIR: Self = Self(2);
+    pub(crate) const COMMIT: Self = Self(3);
+    pub(crate) const SYMLINK: Self = Self(4);
+    pub(crate) const FIFO: Self = Self(5);
+    pub(crate) const SOCKET: Self = Self(6);
+    pub(crate) const DEEPTREE: Self = Self(7);
+
+    /// Returns the type that `mode` stands for in a tree or deep tree.
+    pub(crate) fn from_mode(mode: u64) -> Result<Self> {
+        MODES
+            .iter()
+            .find(|(_, m)| u64::from(*m) == mode)
+            .map(|(kind, _)| *kind)
+            .ok_or(EINVAL)
+    }
+
+    /// Returns the mode of an entry with this type in a tree that CASFS writes.
+    pub(crate) fn tree_mode(self) -> Result<u32> {
+        // A commit is a directory by the time that it is written.
+        let kind = if self == Self::COMMIT {
+            Self::DIR
+        } else {
+            self
+        };
+
+        // There are no deep trees in trees.
+        MODES
+            .iter()
+            .find(|(k, _)| *k == kind && *k != Self::DEEPTREE)
+            .map(|(_, mode)| *mode)
+            .ok_or(EINVAL)
+    }
+}

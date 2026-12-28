@@ -29,7 +29,7 @@ struct cas_rb_node {
 	/* The length of the name excluding the trailing slash. */
 	int name_len;
 	// Status bit to include in snapshot
-	char inc_in_tree;
+	bool inc_in_tree;
 };
 
 static inline void cas_dir_init_rb_tree(struct rb_root *tree)

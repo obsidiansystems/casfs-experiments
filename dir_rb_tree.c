@@ -36,6 +36,7 @@ static struct cas_rb_node *cas_new_rb_node(const char *name, int len,
 	rb_node->rb_node = (struct rb_node){};
 	rb_node->node = node;
 	rb_node->name_len = len;
+	rb_node->inc_in_tree = false;
 	rb_node->key = cas_new_rb_key(name, len, node->type);
 	if (unlikely(!rb_node->key)) {
 		kfree(rb_node);

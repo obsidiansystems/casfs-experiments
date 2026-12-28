@@ -12,11 +12,12 @@
 #include "ctrl.h"
 #include "../util.h"
 #include "../../signal.h"
-#include "../../fstream.h"
 #include "../../compat.h"
 #include "../../compat_file.h"
 #include "../../compat_dir.h"
 #include "compat_dir.h"
+
+#define ZLIB_BLOCK_SIZE 65535
 
 static int git_to_cas_object_copy(struct cas_provider *provider,
 				  struct file *git_file,
@@ -300,6 +301,27 @@ out_abort:
 		pr_err("failed to abort file %d", rrc);
 
 	return rc;
+}
+
+/* Get the size after zlib compression level 0 of a blob to init the inode */
+static size_t get_compressed_blob_size(size_t content_size)
+{
+	size_t uncompressed_size;
+	size_t num_blocks;
+	size_t zlib_overhead;
+	int size_str_len;
+
+	size_str_len = snprintf(NULL, 0, "%zu", content_size);
+	uncompressed_size = 5 + size_str_len + 1 + content_size;
+
+	if (uncompressed_size == 0)
+		num_blocks = 1;
+	else
+		num_blocks = (uncompressed_size + ZLIB_BLOCK_SIZE - 1) /
+			     ZLIB_BLOCK_SIZE;
+
+	zlib_overhead = 2 + (num_blocks * 5) + 4;
+	return uncompressed_size + zlib_overhead;
 }
 
 static int gitfs_object_dir_lookup_blocked(struct inode *dir,

@@ -4,6 +4,7 @@
 
 //! Git object hashes.
 
+use crate::stream::Reader;
 use core::fmt::Write;
 use kernel::{
     bindings,
@@ -28,6 +29,25 @@ pub(crate) struct Hash {
 }
 
 impl Hash {
+    pub(crate) const ZERO: Self = Self {
+        bytes: [0; sha1::DIGEST_SIZE],
+    };
+
+    pub(crate) fn from_digest(bytes: [u8; sha1::DIGEST_SIZE]) -> Self {
+        Self { bytes }
+    }
+
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Reads a hash that is stored as bytes.
+    pub(crate) fn read(reader: &mut Reader) -> Result<Self> {
+        let mut hash = Self::ZERO;
+        reader.read_exact(&mut hash.bytes)?;
+        Ok(hash)
+    }
+
     /// Parses a hash from exactly [`HEX_LEN`] hexadecimal digits.
     const fn from_hex(hex: &[u8]) -> Option<Self> {
         if hex.len() != HEX_LEN {
@@ -148,7 +168,7 @@ const fn known(hex: &[u8]) -> Hash {
 // The rest is what the C code uses; `hash.h` declares it.
 
 #[no_mangle]
-static cas_zero_hash: Hash = known(b"0000000000000000000000000000000000000000");
+static cas_zero_hash: Hash = Hash::ZERO;
 
 #[no_mangle]
 static cas_empty_file_hash: Hash = known(b"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
@@ -157,10 +177,7 @@ static cas_empty_file_hash: Hash = known(b"e69de29bb2d1d6434b8b29ae775ad8c2e48c5
 static cas_empty_dir_hash: Hash = known(b"4b825dc642cb6eb9a060e54bf8d69288fbee4904");
 
 #[no_mangle]
-static cas_empty_dir_content: [u8; 7] = *b"tree 0\0";
-
-#[no_mangle]
-static cas_empty_dir_content_len: c_int = cas_empty_dir_content.len() as c_int;
+static cas_empty_dir_content_len: c_int = b"tree 0\0".len() as c_int;
 
 /// # Safety
 ///

@@ -35,68 +35,6 @@ struct dir_snapshot_work {
 };
 
 static int cas_dir_recalc(struct dentry *dentry);
-int cas_get_type_from_mode(int mode, enum cas_object_type *type)
-{
-	switch (mode) {
-	case CAS_ENT_MODE_REG:
-		*type = CAS_TYPE_REG;
-		return 0;
-	case CAS_ENT_MODE_REG_EXEC:
-		*type = CAS_TYPE_REG_EXEC;
-		return 0;
-	case CAS_ENT_MODE_DIR:
-		*type = CAS_TYPE_DIR;
-		return 0;
-	case CAS_ENT_MODE_COMMIT:
-		*type = CAS_TYPE_COMMIT;
-		return 0;
-	case CAS_ENT_MODE_SYMLINK:
-		*type = CAS_TYPE_SYMLINK;
-		return 0;
-	case CAS_ENT_MODE_FIFO:
-		*type = CAS_TYPE_FIFO;
-		return 0;
-	case CAS_ENT_MODE_SOCKET:
-		*type = CAS_TYPE_SOCKET;
-		return 0;
-	case CAS_ENT_MODE_DEEPTREE:
-		*type = CAS_TYPE_DEEPTREE;
-		return 0;
-	default:
-		return -EINVAL;
-	}
-}
-
-int cas_get_mode_from_type(enum cas_object_type type, int *mode)
-{
-	switch (type) {
-	case CAS_TYPE_REG:
-		*mode = CAS_ENT_MODE_REG;
-		return 0;
-	case CAS_TYPE_REG_EXEC:
-		*mode = CAS_ENT_MODE_REG_EXEC;
-		return 0;
-	case CAS_TYPE_DIR:
-		*mode = CAS_ENT_MODE_DIR;
-		return 0;
-	case CAS_TYPE_COMMIT:
-		*mode = CAS_ENT_MODE_COMMIT;
-		return 0;
-	case CAS_TYPE_SYMLINK:
-		*mode = CAS_ENT_MODE_SYMLINK;
-		return 0;
-	case CAS_TYPE_FIFO:
-		*mode = CAS_ENT_MODE_FIFO;
-		return 0;
-	case CAS_TYPE_SOCKET:
-		*mode = CAS_ENT_MODE_SOCKET;
-		return 0;
-	default:
-		pr_err("unknown type %d\n", type);
-		return -EINVAL;
-	}
-}
-
 static struct dentry *safe_add_child(struct dentry *dentry, char *name,
 				     size_t len, enum cas_object_type type,
 				     const struct cas_hash *hash, size_t size,
@@ -519,8 +457,8 @@ static int cas_dir_recalc(struct dentry *dentry)
 	struct cas_hash hash;
 	struct inode *inode;
 	struct cas_fs *fs;
-	struct cas_tree *tree = NULL;
 	struct cas_node *node;
+	u64 len;
 
 	WARN_ON(!dentry);
 	inode = d_inode(dentry);
@@ -537,38 +475,23 @@ static int cas_dir_recalc(struct dentry *dentry)
 	if (dirtiness == 0)
 		return 0;
 
-	tree = cas_tree_create(fs);
-	if (IS_ERR(tree))
-		return PTR_ERR(tree);
-
 	cas_lock_node(inode);
 
-	err = cas_tree_encode(tree, node);
-	if (unlikely(err))
-		goto out_free_tree;
-
-	cas_tree_hash(tree, &hash);
-
-	if (!cas_hash_cmp(&node->hash, &hash)) {
-		err = 0;
-		goto out_free_tree;
-	}
-
-	err = cas_tree_commit(tree, fs);
-	if (unlikely(err)) {
-		pr_err("failed to write tree %20phN: %pe\n", &hash,
+	err = cas_tree_store(fs, node, &node->hash, &hash, &len);
+	if (unlikely(err < 0)) {
+		pr_err("failed to write tree of %pd: %pe\n", dentry,
 		       ERR_PTR(err));
-		goto out_free_tree;
+		goto out_unlock;
 	}
-	i_size_write(d_inode(dentry), cas_tree_len(tree));
-	cas_set_node_hash(node, &hash, 0);
 
-out_free_tree:
-	if (likely(!err))
-		atomic_sub(dirtiness, &node->dirtiness);
+	if (err) {
+		i_size_write(inode, len);
+		cas_set_node_hash(node, &hash, 0);
+	}
+	err = 0;
+	atomic_sub(dirtiness, &node->dirtiness);
 
-	cas_tree_destroy(tree);
-
+out_unlock:
 	cas_unlock_node(inode);
 	return err;
 }
