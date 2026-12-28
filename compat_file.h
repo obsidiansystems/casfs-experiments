@@ -169,7 +169,9 @@ static inline ssize_t cas_compat_write_iter(struct file *file,
 
 	(void)file;
 	iocb->ki_filp = real_file;
+	file_start_write(real_file);
 	ret = vfs_iter_write(real_file, iter, &iocb->ki_pos, iocb->ki_flags);
+	file_end_write(real_file);
 	iocb->ki_filp = old_file;
 
 	return ret;

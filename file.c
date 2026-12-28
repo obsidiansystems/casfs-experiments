@@ -496,11 +496,7 @@ ssize_t cas_write_iter(struct kiocb *iocb, struct iov_iter *iter)
 	cas_unlock_node(inode);
 
 	real_inode = file_inode(priv->real_file);
-	file_start_write(priv->real_file);
-
 	ret = cas_compat_write_iter(file, priv->real_file, iter, iocb);
-
-	file_end_write(priv->real_file);
 
 	if (ret > 0) {
 		cas_touch_mtime_ctime(inode);
