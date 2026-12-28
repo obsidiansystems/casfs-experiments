@@ -1263,8 +1263,7 @@ out_unlock:
 
 void cas_free_dir(struct cas_node *node)
 {
-	if (node->is_loaded)
-		cas_dir_free_rb_nodes(&node->entries);
+	cas_dir_free_rb_nodes(&node->entries);
 }
 
 static int cas_dir_open(struct inode *inode, struct file *file)
