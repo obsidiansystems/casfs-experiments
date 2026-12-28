@@ -10,11 +10,6 @@
 #include <linux/fs_struct.h>
 #include "hash.h"
 
-struct cas_tree_meta {
-	int sizes_len;
-	size_t *sizes;
-};
-
 #define CAS_STORE_PREFIX_HEX_DIGITS 3
 #define CAS_STORE_PREFIX_COUNT (1 << (4 * CAS_STORE_PREFIX_HEX_DIGITS))
 #define CAS_STORE_SCRATCH_DIR_MASK 0xFF
@@ -51,8 +46,6 @@ struct cas_store {
 
 	int (*write_to_tmp)(struct cas_store *store, const void *buf,
 			    size_t len, struct dentry **out_dentry);
-	int (*read_all)(const struct path *objp, void **read_buf,
-			ssize_t *file_size);
 };
 static inline struct file *
 cas_store_create_scratch_file(struct cas_store *store)
@@ -77,9 +70,6 @@ extern int cas_store_put_bytes(struct cas_store *store,
 extern int cas_store_put_file(struct cas_store *store,
 			      const struct cas_hash *hash,
 			      struct dentry *dentry);
-extern int cas_store_put_tree(struct cas_store *store,
-			      const struct cas_hash *hash, const void *buf,
-			      size_t len, const struct cas_tree_meta *meta);
 
 extern int cas_store_put_meta_tree_file(struct cas_store *store,
 					const struct cas_hash *hash,
@@ -98,13 +88,6 @@ struct cas_cache {
 extern int cas_cache_init(const char *dir, struct cas_cache *cache,
 			  const char *scratch_dir);
 extern void cas_cache_destroy(struct cas_cache *cache);
-extern int cas_cache_get_object_bytes(struct cas_cache *cache,
-				      const struct cas_hash *hash,
-				      void **read_buf, ssize_t *file_size);
-extern int cas_cache_get_tree_bytes(struct cas_cache *cache,
-				    const struct cas_hash *hash,
-				    void **read_buf, ssize_t *file_size,
-				    struct cas_tree_meta *meta);
 extern int cas_cache_get_blob_bytes(struct cas_cache *cache,
 				    const struct cas_hash *hash,
 				    void **read_buf, ssize_t *file_size);

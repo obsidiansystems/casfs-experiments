@@ -64,20 +64,6 @@ void tap_session_set_done(struct session *s)
 	mutex_unlock(&s->lock);
 }
 
-bool tap_session_is_done(struct session *s)
-{
-	bool out = false;
-
-	if (!s)
-		return false;
-
-	mutex_lock(&s->lock);
-	out = s->done;
-	mutex_unlock(&s->lock);
-
-	return out;
-}
-
 void tap_session_add(struct session *s, struct tap_data *data)
 {
 	mutex_lock(&s->lock);
@@ -171,17 +157,6 @@ void tap_session_close_and_flush(struct session *s)
 	/* Unblock any reads executing on concurrent cores */
 	wake_up_all(&s->wait);
 }
-int tap_session_entries(struct session *s)
-{
-	int out = 0;
-
-	mutex_lock(&s->lock);
-	out = s->entries_cur;
-	mutex_unlock(&s->lock);
-
-	return out;
-}
-
 __poll_t tap_session_poll(struct session *s, struct file *filp, poll_table *pt)
 {
 	__poll_t mask = 0;

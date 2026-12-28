@@ -51,7 +51,6 @@ int cas_fstream_read_varint(struct cas_fstream *f, u64 *out);
 int cas_fstream_read_object_header(struct cas_fstream *f,
 				   enum cas_object_type type);
 
-size_t cas_fstream_file_len(struct cas_fstream *f);
 size_t cas_fstream_data_len(struct cas_fstream *f);
 void cas_fstream_hash(struct cas_fstream *f, struct cas_hash *hash);
 

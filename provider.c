@@ -1251,19 +1251,6 @@ static int cas_provider_wait_for_hash(struct cas_provider *provider,
 	return cas_provider_handle_request(provider, hash, &req);
 }
 
-static int cas_provider_wait_for_hash_git(struct cas_provider *provider,
-					  const struct cas_hash *hash)
-{
-	struct cas_provider_request req = {
-		.id = atomic_inc_return_acquire(&provider->last_id),
-		.type = msg_type_fetch_git_object,
-		.hash = hash,
-		.result = fetch_wait,
-	};
-
-	return cas_provider_handle_request(provider, hash, &req);
-}
-
 static int cas_provider_wait_for_hash_stat(struct cas_provider *provider,
 					   const struct cas_hash *hash,
 					   struct cas_stat_info *stat)
@@ -1379,22 +1366,6 @@ int cas_provider_get_blob_size(struct cas_provider *provider,
 	return cas_provider_error(err);
 }
 
-int cas_provider_get_object_bytes(struct cas_provider *provider,
-				  const struct cas_hash *hash, void **read_buf,
-				  ssize_t *file_size)
-{
-	int err = cas_cache_get_object_bytes(provider->cache, hash, read_buf,
-					     file_size);
-	if (err) {
-		err = cas_provider_fetch_on_miss(provider, hash,
-						 cas_type_object, err);
-		if (likely(!err))
-			err = cas_cache_get_object_bytes(provider->cache, hash,
-							 read_buf, file_size);
-	}
-	return cas_provider_error(err);
-}
-
 int cas_provider_query_tree(struct cas_provider *provider,
 			    const struct cas_hash *hash)
 {
@@ -1407,42 +1378,6 @@ int cas_provider_query_tree(struct cas_provider *provider,
 		return cas_provider_error(err);
 
 	err = cas_provider_wait_for_hash(provider, hash, cas_type_tree);
-	return cas_provider_error(err);
-}
-
-// The call will trigger the predict and prefetch of git objects in abfs.
-// that might be something we don't expect to happened in the casfs.
-int cas_provider_query_git(struct cas_provider *provider,
-			   const struct cas_hash *hash)
-{
-	int err = cas_cache_query_object(provider->cache, hash);
-
-	if (err == 0)
-		return 0;
-	if (unlikely(err == -ERESTARTSYS))
-		return err;
-
-	err = cas_cache_query_blob(provider->cache, hash);
-	if (err == 0)
-		return 0;
-
-	if (unlikely(err == -ERESTARTSYS))
-		return err;
-
-	if (!provider->has_remote)
-		return cas_provider_error(err);
-
-	err = cas_provider_wait_for_hash_git(provider, hash);
-	if (unlikely(err))
-		return cas_provider_error(err);
-
-	err = cas_cache_query_object(provider->cache, hash);
-	if (err == 0)
-		return 0;
-	if (unlikely(err == -ERESTARTSYS))
-		return err;
-
-	err = cas_cache_query_blob(provider->cache, hash);
 	return cas_provider_error(err);
 }
 

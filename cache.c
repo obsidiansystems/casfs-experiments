@@ -193,27 +193,6 @@ static int write_compresssed_to_tmp(struct cas_store *store, const void *buf,
 	return rc;
 }
 
-static int cas_store_read_all(const struct path *objp, void **read_buf,
-			      ssize_t *file_size);
-
-static int read_compressed(const struct path *objp, void **read_buf,
-			   ssize_t *file_size)
-{
-	void *buf;
-	ssize_t sz;
-	int err;
-
-	err = cas_store_read_all(objp, &buf, &sz);
-	if (unlikely(err))
-		return err;
-
-	*file_size = 0;
-	err = casfs_inflate(read_buf, file_size, buf, sz);
-	kfree(buf);
-
-	return err;
-}
-
 static int cas_get_or_create_dir(struct path *parent, const char *child_name,
 				 struct path *path)
 {
@@ -266,10 +245,8 @@ static int cas_store_init(struct path *parent, const char *dir,
 	}
 	if (compressed) {
 		store->write_to_tmp = write_compresssed_to_tmp;
-		store->read_all = read_compressed;
 	} else {
 		store->write_to_tmp = cas_store_write_to_tmp;
-		store->read_all = cas_store_read_all;
 	}
 
 	return 0;
@@ -395,7 +372,7 @@ static int cas_store_get_bytes(struct cas_store *store,
 	if (unlikely(err))
 		return err;
 
-	return store->read_all(&objp, read_buf, file_size);
+	return cas_store_read_all(&objp, read_buf, file_size);
 }
 
 static int cas_store_query(struct cas_store *store, const struct cas_hash *hash)
@@ -430,20 +407,6 @@ static int cas_store_query_tree(struct cas_store *store,
 	path_put(&objp);
 
 	return 0;
-}
-
-static int cas_store_get_meta(struct cas_store *store,
-			      const struct cas_hash *hash, const char *meta,
-			      void **read_buf, ssize_t *file_size)
-{
-	int err;
-	struct path objp;
-
-	err = cas_store_get_meta_path(store, hash, meta, &objp);
-	if (unlikely(err))
-		return err;
-
-	return cas_store_read_all(&objp, read_buf, file_size);
 }
 
 static inline int cas_store_rename(struct cas_store *store, struct dentry *old,
@@ -651,24 +614,6 @@ int cas_store_put_bytes(struct cas_store *store, const struct cas_hash *hash,
 	return err;
 }
 
-int cas_store_put_tree(struct cas_store *store, const struct cas_hash *hash,
-		       const void *buf, size_t len,
-		       const struct cas_tree_meta *meta)
-{
-	int err;
-
-	err = cas_store_put_bytes(store, hash, buf, len);
-	if (unlikely(err))
-		return err;
-
-	err = cas_store_put_meta(store, hash, CAS_TREE_META, meta->sizes,
-				 8 * meta->sizes_len);
-	if (unlikely(err))
-		return err;
-
-	return err;
-}
-
 int cas_cache_init(const char *dir, struct cas_cache *cache,
 		   const char *scratch_dir)
 {
@@ -743,36 +688,6 @@ int cas_cache_get_blob_bytes(struct cas_cache *cache,
 			     ssize_t *file_size)
 {
 	return cas_store_get_bytes(&cache->blobs, hash, read_buf, file_size);
-}
-
-int cas_cache_get_tree_bytes(struct cas_cache *cache,
-			     const struct cas_hash *hash, void **read_buf,
-			     ssize_t *file_size, struct cas_tree_meta *meta)
-{
-	int err;
-	void *buf;
-	size_t len;
-
-	err = cas_store_get_bytes(&cache->objects, hash, read_buf, file_size);
-	if (unlikely(err))
-		return err;
-
-	err = cas_store_get_meta(&cache->objects, hash, CAS_TREE_META, &buf,
-				 &len);
-	if (unlikely(err)) {
-		kfree(*read_buf);
-		return err;
-	}
-	meta->sizes = (size_t *)buf;
-	meta->sizes_len = len;
-	return 0;
-}
-
-int cas_cache_get_object_bytes(struct cas_cache *cache,
-			       const struct cas_hash *hash, void **read_buf,
-			       ssize_t *file_size)
-{
-	return cas_store_get_bytes(&cache->objects, hash, read_buf, file_size);
 }
 
 int cas_cache_query_object(struct cas_cache *cache, const struct cas_hash *hash)

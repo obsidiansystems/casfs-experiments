@@ -51,7 +51,6 @@ struct tap_data {
 };
 
 extern uint32_t tap_session_id(void);
-extern const char *tap_name(enum tap_trigger type);
 extern void tap_data_free(struct tap_data *data);
 
 #endif /*_TAP_TAP_H_*/

@@ -334,11 +334,6 @@ int cas_fstream_close(struct cas_fstream *f)
 	return err;
 }
 
-size_t cas_fstream_file_len(struct cas_fstream *f)
-{
-	return f->f_len;
-}
-
 size_t cas_fstream_data_len(struct cas_fstream *f)
 {
 	return f->d_len;

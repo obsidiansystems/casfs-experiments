@@ -23,34 +23,6 @@
  *
  */
 
-const char *tap_name(enum tap_trigger type)
-{
-	switch (type) {
-	case TAP_MKDIR:
-		return "mkdir";
-	case TAP_SYMLINK:
-		return "createlink";
-	case TAP_LINK:
-		return "link";
-	case TAP_UNLINK:
-		return "unlink";
-	case TAP_RENAME:
-		return "rename";
-	case TAP_READDIR:
-		return "lsdir";
-	case TAP_SYMLINK_READ:
-		return "readlink";
-	case TAP_STAT:
-		return "stat";
-	case TAP_OPEN_READ:
-		return "open";
-	case TAP_OPEN_WRITE:
-		return "create";
-	default:
-		return "";
-	}
-}
-
 // Allocate the tap data object, if we have no space create mark
 // session as overflow
 static struct tap_data *tap_data_alloc_session(struct tap_ctrl *ctrl,

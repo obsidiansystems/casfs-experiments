@@ -26,7 +26,6 @@ struct session {
 };
 extern struct session *tap_session_user_open(struct tap_ctrl *ctrl);
 
-extern int tap_session_entries(struct session *session);
 
 extern __poll_t tap_session_poll(struct session *session, struct file *filp,
 				 poll_table *pt);
@@ -43,5 +42,4 @@ extern void tap_session_close_and_flush(struct session *s);
 extern void tap_session_add(struct session *s, struct tap_data *d);
 
 void tap_session_set_done(struct session *s);
-bool tap_session_is_done(struct session *s);
 #endif /* _INC_TAP_SESSION_H */

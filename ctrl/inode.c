@@ -47,11 +47,6 @@ const struct inode_operations ctrlfs_dir_inode_operations = {
 	.unlink = simple_unlink,
 };
 
-const struct inode_operations ctrlfs_file_inode_operations = {
-	.setattr = simple_setattr,
-	.getattr = simple_getattr,
-};
-
 struct inode *cas_ctrl_iget(struct super_block *sb, const struct inode *dir,
 			    umode_t mode, enum cas_ctrl_type type)
 {
@@ -125,8 +120,3 @@ int ctrl_mkdir(struct inode *dir, struct dentry *dentry,
 }
 
 /* Create a file based on type */
-int ctrl_create(struct inode *dir, struct dentry *dentry,
-		enum cas_ctrl_type type)
-{
-	return ctrl_mknod(dir, dentry, 0644 | S_IFREG, type);
-}

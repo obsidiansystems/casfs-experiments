@@ -121,9 +121,6 @@ int cas_provider_get_blob_bytes(struct cas_provider *provider,
 int cas_provider_get_blob_size(struct cas_provider *provider,
 			       const struct cas_hash *hash, ssize_t *size);
 
-int cas_provider_get_object_bytes(struct cas_provider *provider,
-				  const struct cas_hash *hash, void **read_buf,
-				  ssize_t *file_size);
 
 int cas_provider_query_tree(struct cas_provider *provider,
 			    const struct cas_hash *hash);
@@ -132,8 +129,6 @@ int cas_provider_query(struct cas_provider *provider,
 		       const struct cas_hash *hash,
 		       enum cas_req_obj_type *type);
 
-int cas_provider_query_git(struct cas_provider *provider,
-			   const struct cas_hash *hash);
 
 int cas_provider_path(struct cas_provider *provider, enum cas_req_obj_type type,
 		      const struct cas_hash *hash, struct path *path);
