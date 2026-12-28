@@ -20,8 +20,6 @@
 #include "cas_tap.h"
 #include "deeptree.h"
 #include "tree.h"
-#include "compat_dir.h"
-#include "compat_inode.h"
 
 struct dir_snapshot_work_results {
 	atomic_t errors;
@@ -35,6 +33,9 @@ struct dir_snapshot_work {
 };
 
 static int cas_dir_recalc(struct dentry *dentry);
+#define cas_list_for_each_child(child, dentry) \
+	hlist_for_each_entry(child, &dentry->d_children, d_sib)
+
 static struct dentry *safe_add_child(struct dentry *dentry, char *name,
 				     size_t len, enum cas_object_type type,
 				     const struct cas_hash *hash, size_t size,
@@ -66,7 +67,7 @@ static struct dentry *safe_add_child(struct dentry *dentry, char *name,
 		goto out_put_dchild;
 	}
 
-	casfs_d_instantiate_persistent(dchild, ichild);
+	d_make_persistent(dchild, ichild);
 	return dchild;
 
 out_put_dchild:
@@ -507,7 +508,7 @@ int cas_dir_add_child(struct inode *dir, struct dentry *dentry,
 	if (unlikely(err))
 		return err;
 
-	casfs_d_instantiate_persistent(dentry, new_inode);
+	d_make_persistent(dentry, new_inode);
 	cas_touch_mtime_ctime(dir);
 
 	dir_node->valid_dir_list_hash = false;
@@ -731,7 +732,7 @@ out_err:
 	return err;
 }
 
-int cas_create(struct mnt_idmap_type *mnt_userns, struct inode *dir,
+int cas_create(const struct mnt_idmap *mnt_userns, struct inode *dir,
 	       struct dentry *dentry, umode_t mode)
 {
 	int err;
@@ -822,13 +823,13 @@ out_err:
 	return ERR_PTR(err);
 }
 
-struct dentry *cas_mkdir(struct mnt_idmap_type *mnt_userns, struct inode *dir,
+struct dentry *cas_mkdir(const struct mnt_idmap *mnt_userns, struct inode *dir,
 			 struct dentry *dentry, umode_t mode)
 {
 	return cas_mkdir_internal(dir, dentry, CAS_TYPE_DIR, mode);
 }
 
-int cas_mknod(struct mnt_idmap_type *mnt_userns, struct inode *dir,
+int cas_mknod(const struct mnt_idmap *mnt_userns, struct inode *dir,
 	      struct dentry *dentry, umode_t mode, dev_t rdev)
 {
 	int err = 0;
@@ -889,7 +890,7 @@ out_err:
 	return err;
 }
 
-int cas_symlink(struct mnt_idmap_type *mnt_userns, struct inode *dir,
+int cas_symlink(const struct mnt_idmap *mnt_userns, struct inode *dir,
 		struct dentry *dentry, const char *link)
 {
 	int err;
@@ -978,7 +979,7 @@ int cas_link(struct dentry *source, struct inode *dir, struct dentry *dentry)
 	cas_touch_mtime_ctime(dir);
 
 	/* Target inode link count changed: touch ctime */
-	casfs_inode_set_ctime_current(inode);
+	inode_set_ctime_current(inode);
 	mark_inode_dirty(inode);
 
 	cas_tap_link(source, dentry);
@@ -1016,7 +1017,7 @@ static int cas_remove(const char *op, struct inode *dir, struct dentry *dentry)
 
 	if (likely(!err)) {
 		ts = current_time(&node->inode);
-		casfs_inode_set_ctime_to_ts(&node->inode, ts);
+		inode_set_ctime_to_ts(&node->inode, ts);
 		mark_inode_dirty(&node->inode);
 
 		cas_touch_mtime_ctime_ts(dir, ts);
@@ -1026,7 +1027,7 @@ static int cas_remove(const char *op, struct inode *dir, struct dentry *dentry)
 	cas_tap_unlink(dentry);
 
 	if (likely(!err))
-		casfs_dentry_unpin_on_remove(dentry);
+		d_make_discardable(dentry);
 	else
 		pr_err("%s: the node %llu not found in tree '%.*s'\n", op,
 		       (unsigned long long)node->inode.i_ino,
@@ -1076,7 +1077,7 @@ static void cas_unlock_rename(struct inode *old_dir, struct inode *new_dir)
 		cas_unlock_node(new_dir);
 }
 
-int cas_rename(struct mnt_idmap_type *mnt_userns, struct inode *old_dir,
+int cas_rename(const struct mnt_idmap *mnt_userns, struct inode *old_dir,
 	       struct dentry *old, struct inode *new_dir, struct dentry *new,
 	       unsigned int flags)
 {
@@ -1130,15 +1131,15 @@ int cas_rename(struct mnt_idmap_type *mnt_userns, struct inode *old_dir,
 
 	ts = current_time(old_dir);
 	cas_touch_mtime_ctime_ts(old_dir, ts);
-	casfs_inode_set_ctime_to_ts(d_inode(old), ts);
+	inode_set_ctime_to_ts(d_inode(old), ts);
 	mark_inode_dirty(d_inode(old));
 
 	cas_touch_mtime_ctime_ts(new_dir, ts);
 
 	if (d_really_is_positive(new)) {
-		casfs_inode_set_ctime_to_ts(d_inode(new), ts);
+		inode_set_ctime_to_ts(d_inode(new), ts);
 		mark_inode_dirty(d_inode(new));
-		casfs_dentry_unpin_on_remove(new);
+		d_make_discardable(new);
 	}
 
 	INODE_TO_CAS(new_dir)->valid_dir_list_hash = false;
@@ -1257,11 +1258,10 @@ static int cas_dir_release(struct inode *inode, struct file *file)
 	return dcache_dir_close(inode, file);
 }
 
-WRAP_DIR_ITER(cas_dir_iterate)
 const struct file_operations cas_dir_operations = {
 	.read = generic_read_dir,
 	.open = cas_dir_open,
-	.iterate_shared = shared_cas_dir_iterate,
+	.iterate_shared = cas_dir_iterate,
 	.llseek = cas_dir_llseek,
 	.fsync = noop_fsync,
 	.release = cas_dir_release,
@@ -1308,13 +1308,13 @@ out_unlock:
 
 const struct inode_operations cas_dir_inode_operations = {
 	.lookup = cas_lookup,
-	.mkdir = cas_mkdir_op,
+	.mkdir = cas_mkdir,
 	.symlink = cas_symlink,
 	.unlink = cas_unlink,
 	.rmdir = cas_rmdir,
 	.rename = cas_rename,
 	.link = cas_link,
-	.create = cas_create_op,
+	.create = cas_create,
 	.mknod = cas_mknod,
 	.getattr = cas_getattr,
 };
@@ -1332,7 +1332,8 @@ static bool cas_negative_may_be_stale(struct inode *dir)
 	return !READ_ONCE(node->is_loaded);
 }
 
-int casfs_revalidate(struct dentry *dentry, unsigned int flags)
+static int casfs_revalidate(struct inode *parent_inode, const struct qstr *name,
+			    struct dentry *dentry, unsigned int flags)
 {
 	struct dentry *parent;
 	struct inode *dir;
@@ -1363,5 +1364,5 @@ int casfs_revalidate(struct dentry *dentry, unsigned int flags)
 }
 
 const struct dentry_operations casfs_dentry_operations = {
-	.d_revalidate = casfs_revalidate_op,
+	.d_revalidate = casfs_revalidate,
 };

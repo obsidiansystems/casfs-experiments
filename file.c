@@ -13,9 +13,8 @@
 
 #include "casfs.h"
 #include "node.h"
+#include <linux/backing-file.h>
 #include "blob.h"
-#include "compat_file.h"
-#include "compat_inode.h"
 #include "cas_tap.h"
 #include "signal.h"
 
@@ -42,7 +41,7 @@ static int cas_setattr_reg_file(struct dentry *dentry, struct iattr *attr,
 		if (unlikely(err))
 			return err;
 		*touched = true;
-		casfs_inode_set_mtime_to_ts(inode, current_time(inode));
+		inode_set_mtime_to_ts(inode, current_time(inode));
 	}
 
 	if (ia_valid & ATTR_MODE) {
@@ -57,7 +56,7 @@ static int cas_setattr_reg_file(struct dentry *dentry, struct iattr *attr,
 	return 0;
 }
 
-int cas_setattr(struct mnt_idmap_type *mnt_userns, struct dentry *dentry,
+int cas_setattr(const struct mnt_idmap *mnt_userns, struct dentry *dentry,
 		struct iattr *attr)
 {
 	int err;
@@ -93,20 +92,20 @@ int cas_setattr(struct mnt_idmap_type *mnt_userns, struct dentry *dentry,
 
 	if (ia_valid & (ATTR_ATIME | ATTR_MTIME | ATTR_CTIME)) {
 		if (ia_valid & ATTR_ATIME)
-			casfs_inode_set_atime_to_ts(inode, attr->ia_atime);
+			inode_set_atime_to_ts(inode, attr->ia_atime);
 		if (ia_valid & ATTR_MTIME) {
-			casfs_inode_set_mtime_to_ts(inode, attr->ia_mtime);
+			inode_set_mtime_to_ts(inode, attr->ia_mtime);
 			gen_tap = true;
 		}
 		if (ia_valid & ATTR_CTIME) {
-			casfs_inode_set_ctime_to_ts(inode, attr->ia_ctime);
+			inode_set_ctime_to_ts(inode, attr->ia_ctime);
 			gen_tap = true;
 		}
 		touched = true;
 	}
 
 	if (update_ctime && (ia_valid & ATTR_CTIME) == 0) {
-		casfs_inode_set_ctime_current(inode);
+		inode_set_ctime_current(inode);
 		gen_tap = true;
 	}
 
@@ -119,6 +118,86 @@ int cas_setattr(struct mnt_idmap_type *mnt_userns, struct dentry *dentry,
 		cas_dir_changed(dentry->d_parent);
 
 	return 0;
+}
+
+static int cas_backing_mmap(struct file *real_file,
+				  struct vm_area_struct *vma)
+{
+	struct backing_file_ctx ctx = {
+		.cred = current_cred(),
+		.accessed = NULL,
+	};
+	return backing_file_mmap(real_file, vma, &ctx);
+}
+
+static ssize_t cas_backing_read_iter(struct file *real_file,
+					   struct iov_iter *iter,
+					   struct kiocb *iocb)
+{
+	struct backing_file_ctx ctx = {
+		.cred = current_cred(),
+		.accessed = NULL,
+	};
+	return backing_file_read_iter(real_file, iter, iocb, iocb->ki_flags,
+				      &ctx);
+}
+
+static ssize_t cas_backing_write_iter(struct file *real_file,
+					    struct iov_iter *iter,
+					    struct kiocb *iocb)
+{
+	struct backing_file_ctx ctx = {
+		.cred = current_cred(),
+		.end_write = NULL,
+	};
+	return backing_file_write_iter(real_file, iter, iocb, iocb->ki_flags,
+				       &ctx);
+}
+
+static ssize_t cas_backing_splice_read(struct file *in,
+					     struct file *real_in, loff_t *ppos,
+					     struct pipe_inode_info *pipe,
+					     size_t len, unsigned int flags)
+{
+	struct backing_file_ctx ctx = {
+		.cred = current_cred(),
+		.accessed = NULL,
+	};
+	struct kiocb iocb;
+	ssize_t ret;
+
+	init_sync_kiocb(&iocb, in);
+	iocb.ki_pos = ppos ? *ppos : 0;
+
+	ret = backing_file_splice_read(real_in, &iocb, pipe, len, flags, &ctx);
+
+	if (ret > 0 && ppos)
+		*ppos = iocb.ki_pos;
+	return ret;
+}
+
+static ssize_t cas_backing_splice_write(struct pipe_inode_info *pipe,
+					      struct file *out,
+					      struct file *real_out,
+					      loff_t *ppos, size_t len,
+					      unsigned int flags)
+{
+	struct backing_file_ctx ctx = {
+		.cred = current_cred(),
+		.end_write = NULL,
+	};
+	struct kiocb iocb;
+	ssize_t ret;
+
+	init_sync_kiocb(&iocb, out);
+	iocb.ki_pos = ppos ? *ppos : 0;
+
+	ret = backing_file_splice_write(pipe, real_out, &iocb, len, flags,
+					&ctx);
+
+	if (ret > 0 && ppos)
+		*ppos = iocb.ki_pos;
+	return ret;
 }
 
 const struct inode_operations cas_file_inode_operations = {
@@ -253,7 +332,7 @@ struct file *cas_ensure_real_file_locked(struct file *file)
 		flags |= O_NONBLOCK;
 
 	/* Open the fresh path matching the current generation */
-	real_file = cas_backing_file_open(&priv->user_path, file, flags,
+	real_file = backing_file_open(file, flags,
 					  &node->blob.path, current_cred());
 
 	if (IS_ERR(real_file)) {
@@ -459,7 +538,7 @@ ssize_t cas_read_iter(struct kiocb *iocb, struct iov_iter *iter)
 	cas_unlock_node(inode);
 
 	file_accessed(file);
-	ret = cas_compat_read_iter(file, priv->real_file, iter, iocb);
+	ret = cas_backing_read_iter(priv->real_file, iter, iocb);
 
 out_unlock:
 	inode_unlock_shared(inode);
@@ -496,7 +575,7 @@ ssize_t cas_write_iter(struct kiocb *iocb, struct iov_iter *iter)
 	cas_unlock_node(inode);
 
 	real_inode = file_inode(priv->real_file);
-	ret = cas_compat_write_iter(file, priv->real_file, iter, iocb);
+	ret = cas_backing_write_iter(priv->real_file, iter, iocb);
 
 	if (ret > 0) {
 		cas_touch_mtime_ctime(inode);
@@ -554,7 +633,7 @@ int cas_mmap(struct file *file, struct vm_area_struct *vma)
 	if (unlikely(ret))
 		return ret;
 
-	return cas_compat_mmap(file, priv->real_file, vma);
+	return cas_backing_mmap(priv->real_file, vma);
 }
 
 long cas_fallocate(struct file *file, int mode, loff_t offset, loff_t len)
@@ -649,7 +728,7 @@ ssize_t cas_splice_read(struct file *in, loff_t *ppos,
 	real_file = priv->real_file;
 	cas_unlock_node(inode);
 
-	ret = cas_compat_splice_read(in, real_file, ppos, pipe, len, flags);
+	ret = cas_backing_splice_read(in, real_file, ppos, pipe, len, flags);
 
 	if (ret > 0)
 		file_accessed(in);
@@ -678,7 +757,7 @@ ssize_t cas_splice_write(struct pipe_inode_info *pipe, struct file *out,
 	real_file = priv->real_file;
 	cas_unlock_node(inode);
 
-	ret = cas_compat_splice_write(pipe, out, real_file, ppos, len, flags);
+	ret = cas_backing_splice_write(pipe, out, real_file, ppos, len, flags);
 
 	if (ret > 0) {
 		cas_touch_mtime_ctime(inode);

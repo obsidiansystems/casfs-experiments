@@ -12,10 +12,6 @@
 #include "ctrl.h"
 #include "../util.h"
 #include "../../signal.h"
-#include "../../compat.h"
-#include "../../compat_file.h"
-#include "../../compat_dir.h"
-#include "compat_dir.h"
 
 #define ZLIB_BLOCK_SIZE 65535
 
@@ -100,7 +96,7 @@ static struct dentry *gitfs_objects_dir_lookup(struct inode *dir,
 
 	return ret;
 }
-struct dentry *__gitfs_objects_dir_mkdir(struct mnt_idmap_type *mnt_userns,
+struct dentry *gitfs_objects_dir_mkdir(const struct mnt_idmap *mnt_userns,
 					 struct inode *dir,
 					 struct dentry *dentry, umode_t mode)
 {
@@ -167,7 +163,7 @@ out_restore:
 }
 
 static int
-gitfs_objects_dir_rename(struct mnt_idmap_type *idmap, struct inode *old_dir,
+gitfs_objects_dir_rename(const struct mnt_idmap *idmap, struct inode *old_dir,
 			 struct dentry *old_dentry, struct inode *new_dir,
 			 struct dentry *new_dentry, unsigned int flags)
 {
@@ -207,7 +203,7 @@ const struct inode_operations gitfs_objects_dir_inode_operations = {
 	.unlink = cas_unlink,
 	.rmdir = cas_rmdir,
 
-	.create = cas_create_op,
+	.create = cas_create,
 	.mknod = cas_mknod,
 	.getattr = cas_getattr,
 
@@ -220,8 +216,8 @@ int create_git_object_dir_locked(struct dentry *parent, const char *dir_name,
 	struct dentry *dentry = NULL;
 	struct dentry *mkdir_dentry = NULL;
 
-	dentry = casfs_lookup_one(casfs_nop_idmap, dir_name, parent,
-				  dir_name_len);
+	dentry = lookup_one(&nop_mnt_idmap,
+				       &QSTR_LEN(dir_name, dir_name_len), parent);
 	if (IS_ERR_OR_NULL(dentry)) {
 		rc = dentry ? PTR_ERR(dentry) : -ENOMEM;
 		goto out_err;
@@ -494,11 +490,11 @@ const struct inode_operations gitfs_object_dir_inode_operations = {
 	.rename = gitfs_objects_dir_rename,
 	.link = gitfs_objects_dir_link,
 
-	.mkdir = cas_mkdir_op,
+	.mkdir = cas_mkdir,
 	.symlink = cas_symlink,
 	.unlink = cas_unlink,
 	.rmdir = cas_rmdir,
-	.create = cas_create_op,
+	.create = cas_create,
 	.mknod = cas_mknod,
 	.getattr = cas_getattr,
 };

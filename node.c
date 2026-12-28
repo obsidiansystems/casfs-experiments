@@ -7,8 +7,6 @@
 #include <linux/xattr.h>
 #include <linux/namei.h>
 #include <linux/parser.h>
-#include "compat.h"
-#include "compat_inode.h"
 #include "blob.h"
 #include "node.h"
 #include "fs.h"
@@ -95,7 +93,7 @@ int cas_snapshot_node(struct cas_node *node, struct cas_hash *hash,
 	return ret;
 }
 
-int cas_getattr(struct mnt_idmap_type *mnt_userns, const struct path *path,
+int cas_getattr(const struct mnt_idmap *mnt_userns, const struct path *path,
 		struct kstat *stat, u32 request_mask, unsigned int flags)
 {
 	struct inode *inode = d_inode(path->dentry);
@@ -109,9 +107,9 @@ int cas_getattr(struct mnt_idmap_type *mnt_userns, const struct path *path,
 	stat->uid = inode->i_uid;
 	stat->gid = inode->i_gid;
 	stat->nlink = inode->i_nlink;
-	stat->atime = casfs_inode_get_atime(inode);
-	stat->mtime = casfs_inode_get_mtime(inode);
-	stat->ctime = casfs_inode_get_ctime(inode);
+	stat->atime = inode_get_atime(inode);
+	stat->mtime = inode_get_mtime(inode);
+	stat->ctime = inode_get_ctime(inode);
 	cas_lock_node(inode);
 	stat->size = i_size_read(inode);
 	cas_tap_getattr(path->dentry);
@@ -145,11 +143,11 @@ struct inode *cas_new_inode_locked(struct super_block *sb)
 		return NULL;
 
 	pr_debug("got an inode with %llu\n", (unsigned long long)inode->i_ino);
-	WARN_ON(!casfs_inode_is_new(inode));
+	WARN_ON(!(inode_state_read_once(inode) & I_NEW));
 
-	ts = casfs_inode_set_ctime_current(inode);
-	casfs_inode_set_mtime_to_ts(inode, ts);
-	casfs_inode_set_atime_to_ts(inode, ts);
+	ts = inode_set_ctime_current(inode);
+	inode_set_mtime_to_ts(inode, ts);
+	inode_set_atime_to_ts(inode, ts);
 	inode->i_uid = d_inode(cas_cache_root(fs->cache)->dentry)->i_uid;
 	inode->i_gid = d_inode(cas_cache_root(fs->cache)->dentry)->i_gid;
 	inode->i_link = NULL;
@@ -888,7 +886,7 @@ int cas_xattr_get(const struct xattr_handler *handler, struct dentry *dentry,
 }
 
 int cas_xattr_set(const struct xattr_handler *handler,
-		  struct mnt_idmap_type *mnt_userns, struct dentry *dentry,
+		  const struct mnt_idmap *mnt_userns, struct dentry *dentry,
 		  struct inode *inode, const char *name, const void *buffer,
 		  size_t size, int flags)
 {

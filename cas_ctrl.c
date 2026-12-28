@@ -8,8 +8,6 @@
 #include "node.h"
 #include "cas_ctrl.h"
 #include "casfs.h"
-#include "compat.h"
-#include "compat_inode.h"
 #include "dir_rb_tree.h"
 #include "ctrl/util.h"
 #include "ctrl/inode.h"
@@ -58,8 +56,8 @@ static int ctrl_dir_add_helper(struct dentry *parent, const char *name,
 			       struct dentry **out, enum cas_ctrl_type type)
 {
 	int rc = 0;
-	struct dentry *dentry = casfs_lookup_one_unlocked(casfs_nop_idmap, name,
-							  parent, strlen(name));
+	struct dentry *dentry = lookup_one_unlocked(&nop_mnt_idmap,
+				       &QSTR_LEN(name, strlen(name)), parent);
 
 	if (IS_ERR_OR_NULL(dentry)) {
 		rc = dentry ? PTR_ERR(dentry) : -ENOMEM;
@@ -95,7 +93,8 @@ static int cas_ctrl_dir_dentry(struct dentry *dir, struct cas_node *node,
 		goto out_err;
 	}
 
-	new_dir = casfs_lookup_one(casfs_nop_idmap, name, dir, size);
+	new_dir = lookup_one(&nop_mnt_idmap,
+				       &QSTR_LEN(name, size), dir);
 	if (IS_ERR_OR_NULL(new_dir)) {
 		rc = new_dir ? PTR_ERR(new_dir) : -ENOMEM;
 		goto out_err;

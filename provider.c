@@ -3,13 +3,8 @@
  * Copyright (C) 2023 Google LLC
  */
 #include <linux/debugfs.h>
-#include <linux/version.h>
 #include <net/sock.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
 #include <linux/unaligned.h>
-#else
-#include <asm/unaligned.h>
-#endif
 
 #include <linux/socket.h>
 #include <linux/time_types.h>
@@ -310,7 +305,7 @@ static int cas_provider_connect(struct cas_provider *provider)
 		pr_info("casfs: failed to double provider socket sndbuf: %pe (using default %d bytes)\n",
 			ERR_PTR(err), old_sndbuf);
 	}
-	err = sock->ops->connect(sock, CAS_SOCKADDR_CONNECT_CAST(addr),
+	err = sock->ops->connect(sock, (struct sockaddr_unsized *)addr,
 				 sizeof(*addr), 0);
 	if (unlikely(err)) {
 		if (!READ_ONCE(provider->conn_err_logged)) {

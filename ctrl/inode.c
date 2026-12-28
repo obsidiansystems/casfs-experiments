@@ -36,8 +36,6 @@
 #include "inode.h"
 #include "tap/inode.h"
 #include "git/inode.h"
-#include "../compat.h"
-#include "../compat_inode.h"
 
 /* Control provides user read-only directory */
 const struct inode_operations ctrlfs_dir_inode_operations = {
@@ -99,9 +97,9 @@ static int ctrl_mknod(struct inode *dir, struct dentry *dentry, umode_t mode,
 	struct inode *inode = cas_ctrl_iget(dir->i_sb, dir, mode, type);
 
 	if (inode) {
-		casfs_d_instantiate_persistent(dentry, inode);
-		casfs_inode_set_mtime_to_ts(inode,
-					    casfs_inode_set_ctime_current(dir));
+		d_make_persistent(dentry, inode);
+		inode_set_mtime_to_ts(inode,
+					    inode_set_ctime_current(dir));
 	} else {
 		error = -ENOMEM;
 	}

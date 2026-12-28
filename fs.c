@@ -17,8 +17,6 @@
 #include "casfs.h"
 #include "fs.h"
 #include "node.h"
-#include "compat_dir.h"
-#include "compat_fs.h"
 #include "sysfs.h"
 
 int casfs_max_mounts = 10;
@@ -95,7 +93,7 @@ static void cas_kill_super(struct super_block *sb)
 {
 	ktime_t end, start = ktime_get();
 
-	casfs_kill_super(sb);
+	kill_anon_super(sb);
 
 	end = ktime_get();
 
@@ -141,11 +139,11 @@ enum {
 };
 
 static const struct fs_parameter_spec casfs_fs_parameters[] = {
-	CAS_FSPARAM_PATH("cache", CAS_OPT_CACHE),
+	fsparam_string("cache", CAS_OPT_CACHE),
 	fsparam_flag("local", CAS_OPT_LOCAL),
 	fsparam_u32("fetch-timeout", CAS_OPT_FETCH_TIMEOUT),
-	CAS_FSPARAM_PATH("scratch", CAS_OPT_SCRATCH),
-	CAS_FSPARAM_PATH("socket", CAS_OPT_SOCKET),
+	fsparam_string("scratch", CAS_OPT_SCRATCH),
+	fsparam_string("socket", CAS_OPT_SOCKET),
 	{}
 };
 
@@ -388,7 +386,7 @@ int cas_fill_super(struct super_block *sb, struct fs_context *fc)
 		 fs->instance_ida);
 	fs->node_cache = kmem_cache_create(fs->cache_name,
 					   sizeof(struct cas_node), 0,
-					   CAS_KMEM_CACHE_FLAGS, cas_node_ctor);
+					   SLAB_RECLAIM_ACCOUNT | SLAB_ACCOUNT, cas_node_ctor);
 	if (!fs->node_cache) {
 		err = -ENOMEM;
 		goto out_destroy_provider;
@@ -408,7 +406,7 @@ int cas_fill_super(struct super_block *sb, struct fs_context *fc)
 	sb->s_stack_depth = 0;
 	sb->s_maxbytes = CASFS_MAX_FILESIZE;
 	sb->s_op = &cas_super_ops;
-	casfs_set_default_d_op(sb, &casfs_dentry_operations);
+	set_default_d_op(sb, &casfs_dentry_operations);
 	sb->s_xattr = cas_xattr_handlers;
 	sb->s_time_gran = 1;
 
@@ -461,11 +459,7 @@ struct inode *cas_alloc_inode(struct super_block *sb)
 	struct cas_node *node;
 	struct cas_fs *fs = SB_TO_FS(sb);
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 18, 0)
-	node = kmem_cache_alloc(fs->node_cache, GFP_KERNEL);
-#else
 	node = alloc_inode_sb(sb, fs->node_cache, GFP_KERNEL);
-#endif
 	if (!node)
 		return NULL;
 
@@ -541,8 +535,7 @@ struct super_operations cas_super_ops = { .alloc_inode = cas_alloc_inode,
 					  .drop_inode = cas_drop_inode,
 					  .put_super = cas_put_super,
 					  .show_options = cas_show_options,
-					  .statfs = cas_statfs,
-					  CAS_SUPER_OPS_REMOUNT() };
+					  .statfs = cas_statfs };
 
 int cas_fs_new_blob(struct cas_fs *fs, const struct cas_hash *hash,
 		    const void *buf, size_t len)

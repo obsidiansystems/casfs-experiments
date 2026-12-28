@@ -8,7 +8,6 @@
 #include "fs.h"
 #include "provider.h"
 #include "sysfs.h"
-#include "compat.h"
 
 static struct kobject *casfs_kobj;
 
@@ -117,7 +116,7 @@ int casfs_sysfs_register(struct cas_fs *fs, struct casfs_sysfs *sysfs)
 	sysfs->fs = fs;
 	init_completion(&sysfs->kobj_unregister);
 
-	err = kobject_init_and_add(&sysfs->kobj, casfs_ktype_ptr(&casfs_ktype),
+	err = kobject_init_and_add(&sysfs->kobj, &casfs_ktype,
 				   casfs_kobj, "%d", fs->instance_ida);
 	if (unlikely(err)) {
 		pr_warn("casfs: failed to create sysfs directory for instance %d: %d\n",

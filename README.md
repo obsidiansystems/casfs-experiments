@@ -13,53 +13,11 @@ CASFS is the file-system layer of [ABFS (Another Build File Service)](https://gi
 
 ## Compatibility
 
-We have an upcoming release planned that will fix many compatibility issues for a wider range of kernels. For the current initial release, we have this AI-scripted analysis of compatibility:
-
-### Kernel compatibility
-
-CASFS is built out of tree against the headers of the target kernel. The
-results below come from compile-and-link checks on x86_64 against the
-[Ubuntu mainline kernel](https://kernel.ubuntu.com/mainline/) header packages
-(the newest point release of each series as of October 2026). The module was
-not loaded or tested on these kernels; a successful build is not a guarantee
-of runtime correctness.
-
-Builds successfully:
-
-- 5.15 (5.15.223)
-- 6.1 (6.1.190)
-- 6.8 (6.8.12)
-- 6.9 (6.9.12)
-- 6.10 (6.10.14)
-- 6.11 (6.11.11)
-- 6.12 (6.12.50, 6.12.113)
-- 6.13 (6.13.12)
-- 6.15 (6.15.11)
-- 6.16 (6.16.12)
-- 6.17 (6.17.12)
-- 6.18 (6.18.57)
-- 7.0 (7.0.1, 7.0.14)
-- 7.1 (7.1.13)
-- 7.2 (7.2.6)
-
-Distribution kernels that have also been built and used with ABFS:
-
-- Debian 13: 6.12.107+deb13-cloud-amd64
-- Ubuntu 26.04 on Google Compute Engine: 7.0.0-1011-gcp, 7.0.0-1014-gcp
-
-Known build failures:
-
-- 5.10 and older: `vfs_unlink()` signature mismatch in `cache.c`.
-- 6.6 (6.6.159): uses `inode->i_ctime`, which was replaced by the ctime
-  accessors in 6.6.
-- 6.7 (6.7.10): `<linux/backing-file.h>` is missing (it first appeared in
-  6.8).
-- 6.14 (6.14.11): `d_revalidate` signature mismatch in `dir.c`.
-- 6.19 (6.19.14): `vfs_mkdir()` / `vfs_rmdir()` signature mismatch in
-  `compat_dir.h`.
-- 7.3-rc3: `create` inode operation signature mismatch in `dir.c`.
-
-Not yet tested: 6.2 through 6.5.
+This branch is being converted to Rust, and only works with the kernel in
+the `casfs` branch of <https://github.com/Ericson2314/linux>, which has the
+Rust interfaces that it needs. The kernel has to be built with `CONFIG_RUST`,
+`CONFIG_ZLIB_DEFLATE=y`, and `CONFIG_CRYPTO_LIB_SHA1=y`, and the module with the
+same compiler (`make LLVM=1`).
 
 ## Use with ABFS
 

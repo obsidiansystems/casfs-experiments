@@ -213,46 +213,7 @@ out_free:
 }
 
 /* Creating temporary file starts tapping*/
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0)
-static int tapfs_tmpfile(struct mnt_idmap_type *mnt_userns, struct inode *dir,
-			 struct dentry *dentry, umode_t mode)
-{
-	int rc = 0;
-	struct inode *inode =
-		cas_ctrl_iget(dir->i_sb, dir, mode, CAS_CTRL_TYPE_TAP_FILE);
-
-	if (!inode)
-		return -ENOSPC;
-
-	d_tmpfile(dentry, inode);
-	return rc;
-}
-static int tapfs_open(struct inode *inode, struct file *filp)
-{
-	struct session *session = NULL;
-	struct tap_ctrl *tap_ctrl = SB_TO_CAS_CTRL(inode->i_sb)->tap;
-	int rc = 0;
-
-	session = tap_session_user_open(tap_ctrl);
-	if (session == NULL)
-		return -EINVAL;
-
-	rc = simple_open(inode, filp);
-	if (rc != 0)
-		goto outerr;
-
-	filp->private_data = session;
-	return rc;
-
-outerr:
-	mutex_lock(&tap_ctrl->lock);
-	hash_del(&session->node);
-	mutex_unlock(&tap_ctrl->lock);
-	tap_session_put(session);
-	return rc;
-}
-#else
-static int tapfs_tmpfile(struct mnt_idmap_type *mnt_userns, struct inode *dir,
+static int tapfs_tmpfile(const struct mnt_idmap *mnt_userns, struct inode *dir,
 			 struct file *filp, umode_t mode)
 {
 	int rc = 0;
@@ -286,7 +247,6 @@ outerr:
 
 	return rc;
 }
-#endif //#if LINUX_VERSION_CODE < KERNEL_VERSION(6,1,0)
 
 static __poll_t tapfs_poll(struct file *filp, poll_table *pt)
 {
@@ -344,9 +304,6 @@ const struct file_operations tapfs_file_operations = {
 	.release = tapfs_release,
 	.poll = tapfs_poll,
 	.unlocked_ioctl = tapfs_ioctl,
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0)
-	.open = tapfs_open,
-#endif
 };
 
 const struct inode_operations tapfs_file_inode_operations = {

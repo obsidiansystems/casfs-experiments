@@ -7,6 +7,9 @@
 #define _NODE_H_
 
 #include <linux/fs.h>
+#include <linux/namei.h>
+#include <linux/slab.h>
+#include <linux/vmalloc.h>
 #include <linux/mutex.h>
 #include <linux/rbtree.h>
 #include <linux/xattr.h>
@@ -18,7 +21,6 @@
 #include "fs.h"
 #include "hash.h"
 #include "cas_ctrl.h"
-#include "compat.h"
 
 /*
  * casfs ioctl ABI. Mirrored by api/ioctl/dirscan.go; keep the layouts in sync.
@@ -259,6 +261,19 @@ extern struct inode *cas_new_node(struct super_block *sb,
 				  const struct cas_hash *hash, uint64_t size,
 				  umode_t mode);
 
+static inline void cas_touch_mtime_ctime_ts(struct inode *inode,
+					    struct timespec64 ts)
+{
+	inode_set_mtime_to_ts(inode, ts);
+	inode_set_ctime_to_ts(inode, ts);
+	mark_inode_dirty(inode);
+}
+
+static inline void cas_touch_mtime_ctime(struct inode *inode)
+{
+	cas_touch_mtime_ctime_ts(inode, current_time(inode));
+}
+
 static inline bool cas_node_is_dirty(struct cas_node *node)
 {
 	return atomic_read(&node->dirtiness) != 0;
@@ -310,21 +325,21 @@ extern void cas_dir_snapshot_list(struct cas_node *node);
 
 extern struct dentry *cas_lookup(struct inode *dir, struct dentry *dentry,
 				 unsigned int flags);
-extern struct dentry *cas_mkdir(struct mnt_idmap_type *mnt_userns,
+extern struct dentry *cas_mkdir(const struct mnt_idmap *mnt_userns,
 				struct inode *dir, struct dentry *dentry,
 				umode_t mode);
-extern int cas_symlink(struct mnt_idmap_type *mnt_userns, struct inode *dir,
+extern int cas_symlink(const struct mnt_idmap *mnt_userns, struct inode *dir,
 		       struct dentry *dentry, const char *link);
 extern int cas_unlink(struct inode *dir, struct dentry *dentry);
 extern int cas_rmdir(struct inode *dir, struct dentry *dentry);
-extern int cas_rename(struct mnt_idmap_type *mnt_userns, struct inode *old_dir,
+extern int cas_rename(const struct mnt_idmap *mnt_userns, struct inode *old_dir,
 		      struct dentry *old, struct inode *new_dir,
 		      struct dentry *new, unsigned int flags);
 extern int cas_link(struct dentry *source, struct inode *dir,
 		    struct dentry *dentry);
-extern int cas_create(struct mnt_idmap_type *mnt_userns, struct inode *dir,
+extern int cas_create(const struct mnt_idmap *mnt_userns, struct inode *dir,
 		      struct dentry *dentry, umode_t mode);
-extern int cas_mknod(struct mnt_idmap_type *mnt_userns, struct inode *dir,
+extern int cas_mknod(const struct mnt_idmap *mnt_userns, struct inode *dir,
 		     struct dentry *dentry, umode_t mode, dev_t rdev);
 extern int cas_dir_add_child(struct inode *dir, struct dentry *dentry,
 			     struct inode *new_inode);
@@ -336,20 +351,19 @@ extern long cas_dir_compat_ioctl(struct file *file, unsigned int cmd,
 				 unsigned long arg);
 #endif
 
-extern int casfs_revalidate(struct dentry *dentry, unsigned int flags);
 extern const struct dentry_operations casfs_dentry_operations;
 
 /* node.c */
 extern void cas_destroy_inode(struct inode *inode);
-int cas_setattr(struct mnt_idmap_type *mnt_userns, struct dentry *dentry,
+int cas_setattr(const struct mnt_idmap *mnt_userns, struct dentry *dentry,
 		struct iattr *attr);
-int cas_getattr(struct mnt_idmap_type *mnt_userns, const struct path *path,
+int cas_getattr(const struct mnt_idmap *mnt_userns, const struct path *path,
 		struct kstat *stat, u32 request_mask, unsigned int flags);
 extern int cas_xattr_get(const struct xattr_handler *handler,
 			 struct dentry *dentry, struct inode *inode,
 			 const char *name, void *buffer, size_t size);
 extern int cas_xattr_set(const struct xattr_handler *handler,
-			 struct mnt_idmap_type *mnt_userns,
+			 const struct mnt_idmap *mnt_userns,
 			 struct dentry *dentry, struct inode *inode,
 			 const char *name, const void *buffer, size_t size,
 			 int flags);

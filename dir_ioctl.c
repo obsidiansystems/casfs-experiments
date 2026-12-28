@@ -11,7 +11,6 @@
 #include "casfs.h"
 #include "node.h"
 #include "dir_rb_tree.h"
-#include "compat_inode.h"
 
 /* Max record size: header + NAME_MAX + 1 + CAS_MAX_ARI_LEN + 1 */
 #define CASFS_MAX_RECORD_SIZE \
@@ -34,7 +33,7 @@ long cas_dir_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	if (cmd != CASFS_IOC_READ_DIR_ENTRIES)
 		return -ENOTTY;
 
-	ret = casfs_file_permission(file, inode, MAY_READ);
+	ret = inode_permission(file_mnt_idmap(file), inode, MAY_READ);
 	if (ret)
 		return ret;
 
@@ -117,8 +116,8 @@ long cas_dir_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 
 		memset(entry, 0, sizeof(*entry));
 
-		ctime = casfs_inode_get_ctime(&child->inode);
-		mtime = casfs_inode_get_mtime(&child->inode);
+		ctime = inode_get_ctime(&child->inode);
+		mtime = inode_get_mtime(&child->inode);
 
 		entry->ctime_sec = (u32)ctime.tv_sec;
 		entry->ctime_nsec = (u32)ctime.tv_nsec;

@@ -3,7 +3,6 @@
  * Copyright (C) 2023 Google LLC
  */
 
-#include "../compat.h"
 #include "../cas_ctrl.h"
 #include "util.h"
 #include "inode.h"
