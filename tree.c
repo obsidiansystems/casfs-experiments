@@ -268,7 +268,7 @@ int cas_tree_next_entry(struct cas_tree *tree, struct cas_dir_entry *e)
 		return err;
 
 	delim = '\0';
-	err = cas_fstream_read(tree->git, e->name, NAME_MAX, &delim, true);
+	err = cas_fstream_read(tree->git, e->name, sizeof(e->name), &delim, true);
 	if (unlikely(err))
 		return err;
 
