@@ -157,6 +157,9 @@ struct inode *cas_new_inode_locked(struct super_block *sb)
 	return inode;
 }
 
+/* Tells lockdep the locks of directories from those of files. */
+static struct lock_class_key cas_dir_lock_key;
+
 struct inode *cas_new_node(struct super_block *sb, enum cas_object_type type,
 			   const struct cas_hash *hash, uint64_t size,
 			   umode_t mode)
@@ -179,6 +182,8 @@ struct inode *cas_new_node(struct super_block *sb, enum cas_object_type type,
 	node->is_excluded = false;
 	seqlock_init(&node->hash_lock);
 	mutex_init(&node->lock);
+	if (cas_type_is_dir(type))
+		lockdep_set_class(&node->lock, &cas_dir_lock_key);
 	cas_set_node_hash(node, hash, size);
 	cas_set_node_commit_hash(node, &cas_zero_hash);
 	cas_dir_init_rb_tree(&node->entries);

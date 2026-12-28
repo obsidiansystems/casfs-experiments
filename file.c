@@ -757,7 +757,15 @@ int cas_file_snapshot(struct cas_node *node)
 	if (likely(!cas_node_is_dirty(node)))
 		return 0;
 
-	inode_lock(inode);
+	/*
+	 * This can run while the lock of the directory that the file is in is
+	 * held, but link(), unlink(), and rename() take that lock while the VFS
+	 * holds the inode lock of the file. This is not a deadlock, because
+	 * they also hold the inode lock of the directory, and it is not hashed
+	 * without that. lockdep does not see this, so tell it apart from the
+	 * inode locks that the VFS takes.
+	 */
+	inode_lock_nested(inode, I_MUTEX_XATTR);
 	cas_lock_node(inode);
 
 	// Double check under lock.
