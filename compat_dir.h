@@ -97,16 +97,22 @@ static inline int casfs_vfs_symlink(struct mnt_idmap_type *idmap,
 #endif
 }
 
+/* Takes the lock of the parent, which vfs_rmdir() leaves to its caller. */
 static inline int casfs_vfs_rmdir(struct mnt_idmap_type *idmap,
 				  struct dentry *parent_dentry,
 				  struct dentry *dentry)
 {
+	struct inode *dir = d_inode(parent_dentry);
+	int err;
+
+	inode_lock_nested(dir, I_MUTEX_PARENT);
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0)
-	(void)parent_dentry;
-	return vfs_rmdir(idmap, d_inode(parent_dentry), dentry, NULL);
+	err = vfs_rmdir(idmap, dir, dentry, NULL);
 #else
-	return vfs_rmdir(idmap, d_inode(parent_dentry), dentry);
+	err = vfs_rmdir(idmap, dir, dentry);
 #endif
+	inode_unlock(dir);
+	return err;
 }
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 15, 0)
