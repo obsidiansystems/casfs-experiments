@@ -9,7 +9,6 @@
 #include "cas_ctrl.h"
 #include "casfs.h"
 #include "dir_rb_tree.h"
-#include "ctrl/util.h"
 #include "ctrl/inode.h"
 #include "ctrl/git/inode.h"
 
@@ -29,10 +28,6 @@ struct cas_ctrl *cas_ctrl_create(struct dentry *debugfs_root, int instance)
 	if (unlikely(!ctrl->tap))
 		goto out_destroy;
 
-	ctrl->git = git_init();
-	if (unlikely(!ctrl->git))
-		goto out_destroy;
-
 	return ctrl;
 
 out_destroy:
@@ -45,9 +40,6 @@ void cas_ctrl_destroy(struct cas_ctrl *ctrl)
 {
 	if (ctrl->tap)
 		tap_destroy(ctrl->tap);
-
-	if (ctrl->git)
-		git_destroy(ctrl->git);
 
 	kfree(ctrl);
 }

@@ -10,15 +10,9 @@
 #include "../../casfs.h"
 #include "inode.h"
 #include "ctrl.h"
-#include "../util.h"
 #include "../../signal.h"
 
 #define ZLIB_BLOCK_SIZE 65535
-
-static int git_to_cas_object_copy(struct cas_provider *provider,
-				  struct file *git_file,
-				  enum cas_req_obj_type obj_type,
-				  const struct cas_hash *hash);
 
 static int cas_hash_from_dentry(struct dentry *dentry, struct cas_hash *hash)
 {
@@ -113,11 +107,8 @@ static int git_commit_new(struct inode *old_dir, struct dentry *old_dentry,
 	int rc = 0;
 	struct cas_hash hash;
 	char name[CASFS_HASH_HEX_LEN + 1];
-	struct file *lower_file = NULL;
 	struct cas_node *node;
 	struct cas_fs *fs = SB_TO_FS(old_dir->i_sb);
-	struct git_ctrl *git_ctrl = SB_TO_CAS_CTRL(old_dir->i_sb)->git;
-	enum cas_req_obj_type obj_type;
 	unsigned int nofs_flags;
 
 	snprintf(name, CASFS_HASH_HEX_LEN + 1, "%s%s",
@@ -132,33 +123,10 @@ static int git_commit_new(struct inode *old_dir, struct dentry *old_dentry,
 	if (!node->blob.path.dentry)
 		return -ENOENT;
 
-	lower_file = dentry_open(&node->blob.path, O_RDONLY | O_LARGEFILE,
-				 current_cred());
-	if (IS_ERR(lower_file))
-		return PTR_ERR(lower_file);
-
-	/*
-	 * Scoped safety block: ensures any allocations within cryptolibs,
-	 * zlib, or local buffers are automatically marked GFP_NOFS.
-	 */
+	/* This runs with the locks of the directories held. */
 	nofs_flags = memalloc_nofs_save();
-
-	/* peek_git_type will now use a clean, non-recursive real storage file descriptor */
-	rc = peek_git_type(git_ctrl, lower_file, &obj_type);
-	if (rc != 0)
-		goto out_restore;
-
-	if (obj_type != cas_type_blob) {
-		rc = git_to_cas_object_copy(&fs->provider, lower_file, obj_type,
-					    &hash);
-	} else {
-		rc = git_to_cas_object_write(git_ctrl, &fs->provider,
-					     lower_file, &hash);
-	}
-
-out_restore:
+	rc = cas_git_import(fs, &node->blob.path, &hash);
 	memalloc_nofs_restore(nofs_flags);
-	filp_close(lower_file, NULL);
 	return rc;
 }
 
@@ -238,67 +206,6 @@ out_err:
 	return rc;
 }
 /* Manually copy bytes from casfs to cas store (for non-blobs) */
-static int git_to_cas_object_copy(struct cas_provider *provider,
-				  struct file *git_file,
-				  enum cas_req_obj_type obj_type,
-				  const struct cas_hash *hash)
-{
-	int rc = 0, rrc = 0;
-	loff_t rd_pos = 0, wr_pos = 0;
-	ssize_t n, rd, written = 0;
-	char *buf;
-	struct cas_provider_file *file;
-	struct kvec kio; /* Use kvec instead of iovec for kernel addresses */
-	struct iov_iter iter;
-
-	file = cas_provider_new_file(provider, obj_type);
-	if (IS_ERR(file))
-		return PTR_ERR(file);
-
-	buf = vmalloc(PAGE_SIZE);
-	if (unlikely(!buf)) {
-		rc = -ENOMEM;
-		goto out_abort;
-	}
-
-	while (rc == 0) {
-		kio.iov_base = buf;
-		kio.iov_len = PAGE_SIZE;
-
-		iov_iter_kvec(&iter, ITER_DEST, &kio, 1, PAGE_SIZE);
-
-		rd = vfs_iter_read(git_file, &iter, &rd_pos, 0);
-		if (rd <= 0) {
-			if (rd < 0)
-				rc = rd;
-			break;
-		}
-
-		written = 0;
-		for (;;) {
-			n = cas_provider_file_write(file, buf + written,
-						    rd - written, &wr_pos);
-			if (n <= 0) {
-				if (n < 0)
-					rc = n;
-				break;
-			}
-			written += n;
-		}
-	}
-
-	vfree(buf);
-	if (rc == 0)
-		return cas_provider_file_close(file, hash);
-
-out_abort:
-	rrc = cas_provider_file_abort(file);
-	if (rrc != 0)
-		pr_err("failed to abort file %d", rrc);
-
-	return rc;
-}
-
 /* Get the size after zlib compression level 0 of a blob to init the inode */
 static size_t get_compressed_blob_size(size_t content_size)
 {
@@ -419,8 +326,7 @@ static int gitfs_object_file_open(struct inode *inode, struct file *file)
 	struct cas_fs *fs = SB_TO_FS(inode->i_sb);
 	struct cas_node *node = INODE_TO_CAS(inode);
 	struct path backend_path;
-	struct file *scratch_file, *backend_file;
-	struct git_ctrl *git_ctrl = SB_TO_CAS_CTRL(inode->i_sb)->git;
+	struct file *scratch_file;
 	loff_t size;
 
 	if (node->backend_type != cas_type_blob)
@@ -453,16 +359,7 @@ static int gitfs_object_file_open(struct inode *inode, struct file *file)
 
 	cas_unlock_node(inode);
 
-	backend_file = dentry_open(&backend_path, O_RDONLY | O_LARGEFILE,
-				   current_cred());
-	if (IS_ERR(backend_file)) {
-		rc = PTR_ERR(backend_file);
-		goto out_put_path;
-	}
-
-	/* format the data into the scratch file */
-	size = cas_to_git_object_write(git_ctrl, true, backend_file,
-				       scratch_file);
+	size = cas_git_export(&backend_path, scratch_file);
 	if (size >= 0) {
 		vfs_fsync(scratch_file, 0);
 		cas_file_scratch_setup_external(node, &scratch_file->f_path,
@@ -470,11 +367,9 @@ static int gitfs_object_file_open(struct inode *inode, struct file *file)
 
 		rc = 0;
 	} else {
-		rc = -EINVAL;
+		rc = size;
 	}
 
-	filp_close(backend_file, NULL);
-out_put_path:
 	path_put(&backend_path);
 	filp_close(scratch_file, NULL);
 

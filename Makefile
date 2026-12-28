@@ -30,7 +30,6 @@ root_objs := \
 	casfs_main.o \
 	cas_ctrl.o \
 	cas_tap.o \
-	cas_zlib.o \
 	dir.o \
 	dir_ioctl.o \
 	dir_rb_tree.o \
@@ -46,7 +45,6 @@ root_objs := \
 
 ctrl_objs := 	$(addprefix ctrl/, \
 		inode.o \
-		util.o \
 		)
 
 tap_objs  :=	$(addprefix ctrl/tap/, \
@@ -57,7 +55,6 @@ tap_objs  :=	$(addprefix ctrl/tap/, \
 		)
 
 git_objs  :=	$(addprefix ctrl/git/, \
-		ctrl.o \
 		objects.o \
 		)
 

@@ -45,6 +45,12 @@ pub(crate) struct DirIndexEntry {
 /// `enum cas_req_obj_type`
 pub(crate) type RequestType = c_uint;
 
+/// `cas_type_blob`
+pub(crate) const REQUEST_BLOB: RequestType = 0;
+
+/// `cas_type_tree`
+pub(crate) const REQUEST_TREE: RequestType = 1;
+
 /// `cas_type_object`
 pub(crate) const REQUEST_OBJECT: RequestType = 2;
 
@@ -53,6 +59,7 @@ pub(crate) const REQUEST_OBJECT: RequestType = 2;
 #[allow(improper_ctypes)]
 extern "C" {
     pub(crate) fn casfs_helper_provider(fs: *mut Fs) -> *mut Provider;
+    pub(crate) fn casfs_helper_blob_store(fs: *mut Fs) -> *const Store;
     pub(crate) fn casfs_helper_object_store(fs: *mut Fs) -> *const Store;
     pub(crate) fn casfs_helper_first_entry(dir: *mut Node) -> *mut DirIndexEntry;
     pub(crate) fn casfs_helper_next_entry(entry: *mut DirIndexEntry) -> *mut DirIndexEntry;

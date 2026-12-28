@@ -93,8 +93,6 @@ struct cas_stat_info {
 	enum cas_req_obj_type type;
 };
 
-struct cas_provider_file;
-
 int cas_provider_init(struct cas_provider *provider, struct casfs_sysfs *sysfs,
 		      struct cas_cache *cache, const char *socket_path,
 		      int fetch_timeout, struct dentry *debugfs_parent,
@@ -143,15 +141,6 @@ int cas_provider_tree_paths(struct cas_provider *provider,
 int cas_provider_query_stat(struct cas_provider *provider,
 			    const struct cas_hash *hash,
 			    struct cas_stat_info *stat);
-
-extern struct cas_provider_file *
-cas_provider_new_file(struct cas_provider *provider,
-		      enum cas_req_obj_type type);
-extern int cas_provider_file_write(struct cas_provider_file *file,
-				   const char *buf, size_t count, loff_t *pos);
-extern int cas_provider_file_close(struct cas_provider_file *file,
-				   const struct cas_hash *hash);
-extern int cas_provider_file_abort(struct cas_provider_file *file);
 
 int cas_provider_check(struct cas_provider *provider);
 

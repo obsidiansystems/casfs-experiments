@@ -20,17 +20,11 @@
 #include "sysfs.h"
 
 int casfs_max_mounts = 10;
-int casfs_max_git_pools;
 int casfs_max_tap_entries = DEFAULT_MAX_TAP_ENTRIES;
 
 module_param(casfs_max_mounts, int, 0444);
 MODULE_PARM_DESC(casfs_max_mounts,
 		 "Maximum concurrent mount instances allowed for casfs");
-
-module_param(casfs_max_git_pools, int, 0444);
-MODULE_PARM_DESC(
-	casfs_max_git_pools,
-	"Maximum git inflate and deflate objects allowed for casfs control (0 for auto)");
 
 module_param(casfs_max_tap_entries, int, 0444);
 MODULE_PARM_DESC(

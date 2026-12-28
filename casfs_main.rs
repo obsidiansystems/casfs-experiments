@@ -5,6 +5,7 @@
 mod cache;
 mod deeptree;
 mod ffi;
+mod git;
 mod hash;
 mod object;
 mod store;

@@ -59,9 +59,6 @@ static int __init casfs_init(void)
 		casfs_max_tap_entries = DEFAULT_MAX_TAP_ENTRIES;
 	}
 
-	if (casfs_max_git_pools <= 0)
-		casfs_max_git_pools = min_t(unsigned int, num_online_cpus(), 8);
-
 	atomic_set(&casfs_mount_slots, casfs_max_mounts);
 
 	memset(&casfs_ctx, 0, sizeof(struct casfs_module_context));

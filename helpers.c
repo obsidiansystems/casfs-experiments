@@ -13,6 +13,11 @@ struct cas_provider *casfs_helper_provider(struct cas_fs *fs)
 	return &fs->provider;
 }
 
+const struct cas_store *casfs_helper_blob_store(struct cas_fs *fs)
+{
+	return cas_cache_blobs(fs->cache);
+}
+
 const struct cas_store *casfs_helper_object_store(struct cas_fs *fs)
 {
 	return cas_cache_objects(fs->cache);

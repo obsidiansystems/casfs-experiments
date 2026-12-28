@@ -6,25 +6,15 @@
 #define _INC_GIT_CTRL_H
 
 #include <linux/fs.h>
-#include "../../provider.h"
+#include "../../hash.h"
 
-#define PEEK_BUF_SIZE 256 // Must be less than PAGE_SIZE
+struct cas_fs;
 
-extern struct git_ctrl *git_init(void);
-extern void git_destroy(struct git_ctrl *ctrl);
+/* Write a blob to a file as Git stores it. Returns the size of that. */
+loff_t cas_git_export(const struct path *blob, struct file *out);
 
-/* Objects */
-extern loff_t cas_to_git_object_write(struct git_ctrl *ctrl, bool is_blob,
-				      struct file *cas_file,
-				      struct file *git_file);
-
-extern int git_to_cas_object_write(struct git_ctrl *ctrl,
-				   struct cas_provider *provider,
-				   struct file *git_file,
-				   const struct cas_hash *hash);
-
-/* Uncompress a small amount just to read the header */
-extern int peek_git_type(struct git_ctrl *ctrl, struct file *git_file,
-			 enum cas_req_obj_type *obj_type);
+/* Put a file that Git wrote into the store. */
+int cas_git_import(struct cas_fs *fs, const struct path *path,
+		   const struct cas_hash *hash);
 
 #endif /* _INC_GIT_CTRL_H */

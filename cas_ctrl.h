@@ -18,7 +18,6 @@
 struct cas_ctrl {
 	struct mutex lock;
 	struct tap_ctrl *tap;
-	struct git_ctrl *git;
 };
 
 /* Allow non-cas directories to be created via

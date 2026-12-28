@@ -20,7 +20,6 @@
 #define XATTR_USER_CASFS_PREFIX "user.casfs_"
 #define DEFAULT_MAX_TAP_ENTRIES (4194304*2)
 extern int casfs_max_mounts;
-extern int casfs_max_git_pools;
 extern int casfs_max_tap_entries;
 extern atomic_t casfs_mount_slots;
 extern struct ida casfs_instance_ida;

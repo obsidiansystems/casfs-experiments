@@ -445,6 +445,15 @@ unsafe impl Send for OwnedFile {}
 unsafe impl Sync for OwnedFile {}
 
 impl OwnedFile {
+    /// # Safety
+    ///
+    /// The caller must own a reference to `file`, which it passes on.
+    pub(crate) unsafe fn from_raw(file: *mut bindings::file) -> Self {
+        // INVARIANT: The caller promises this.
+        // SAFETY: A valid pointer is not null.
+        Self(unsafe { NonNull::new_unchecked(file) })
+    }
+
     /// Passes on the reference to the caller.
     pub(crate) fn into_raw(self) -> *mut bindings::file {
         core::mem::ManuallyDrop::new(self).0.as_ptr()

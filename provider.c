@@ -82,13 +82,6 @@ struct cas_notify_work {
 };
 
 // Allow files to be written through the provider
-struct cas_provider_file {
-	struct cas_provider *provider;
-	struct file *filp;
-	const struct cas_store *store;
-	enum cas_req_obj_type type;
-};
-
 enum fetch_result {
 	fetch_wait = 0xff,
 	fetch_success = 0x01,
@@ -1531,93 +1524,6 @@ int cas_provider_tree_paths(struct cas_provider *provider,
 		return err;
 	}
 	return 0;
-}
-
-struct cas_provider_file *cas_provider_new_file(struct cas_provider *provider,
-						enum cas_req_obj_type type)
-{
-	int rc = 0;
-	struct cas_provider_file *file = NULL;
-	const struct cas_store *store = NULL;
-
-	switch (type) {
-	case cas_type_blob:
-		store = cas_cache_blobs(provider->cache);
-		break;
-	case cas_type_tree:
-	case cas_type_object:
-	default:
-		store = cas_cache_objects(provider->cache);
-		break;
-	}
-
-	if (!store)
-		return ERR_PTR(-EINVAL);
-
-	file = kmalloc(sizeof(*file), GFP_KERNEL);
-	if (!file)
-		return ERR_PTR(-ENOMEM);
-
-	file->provider = provider;
-	file->type = type;
-	file->store = store;
-	file->filp = cas_store_create_scratch_file(file->store);
-	if (!file->filp) {
-		pr_err("failed to open temp file");
-		rc = -EINVAL;
-		goto out_err;
-	}
-	return file;
-
-out_err:
-	kfree(file);
-	return ERR_PTR(rc);
-}
-
-int cas_provider_file_write(struct cas_provider_file *file, const char *buf,
-			    size_t count, loff_t *pos)
-{
-	return kernel_write(file->filp, buf, count, pos);
-}
-
-int cas_provider_file_close(struct cas_provider_file *file,
-			    const struct cas_hash *hash)
-{
-	// Close file, move file to correct location and update provider
-	int rc = 0;
-	struct dentry *dentry = dget(file_dentry(file->filp));
-
-	rc = filp_close(file->filp, NULL);
-	if (rc != 0)
-		goto out_free;
-
-	rc = cas_store_put_file(file->store, hash, dentry);
-	if (unlikely(rc))
-		cas_store_remove_scratch(file->store, dentry);
-
-	cas_provider_queue_new_object(file->provider, hash, file->type);
-
-out_free:
-	dput(dentry);
-	kfree(file);
-	return rc;
-}
-
-int cas_provider_file_abort(struct cas_provider_file *file)
-{
-	int rc = 0;
-	struct dentry *dentry = dget(file_dentry(file->filp));
-
-	rc = filp_close(file->filp, NULL);
-	if (rc != 0)
-		goto out_free;
-
-	cas_store_remove_scratch(file->store, dentry);
-
-out_free:
-	kfree(file);
-	dput(dentry);
-	return rc;
 }
 
 static int cas_provider_update_status(struct cas_provider *provider)
