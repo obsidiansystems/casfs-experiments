@@ -334,7 +334,7 @@ extern int cas_rename(struct mnt_idmap_type *mnt_userns, struct inode *old_dir,
 extern int cas_link(struct dentry *source, struct inode *dir,
 		    struct dentry *dentry);
 extern int cas_create(struct mnt_idmap_type *mnt_userns, struct inode *dir,
-		      struct dentry *dentry, umode_t mode, bool excl);
+		      struct dentry *dentry, umode_t mode);
 extern int cas_mknod(struct mnt_idmap_type *mnt_userns, struct inode *dir,
 		     struct dentry *dentry, umode_t mode, dev_t rdev);
 extern int cas_dir_add_child(struct inode *dir, struct dentry *dentry,

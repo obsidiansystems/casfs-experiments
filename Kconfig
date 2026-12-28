@@ -4,6 +4,10 @@
 config CASFS_FS
     tristate "Content-Addressable Storage File-System (CASFS)"
     depends on INET
+    select CRYPTO
+    select CRYPTO_SHA1
+    select ZLIB_DEFLATE
+    select ZLIB_INFLATE
     help
       If you say Y here, you will get an experimental Content-Addressable Storage File-System driver.
 

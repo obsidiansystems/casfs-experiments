@@ -438,10 +438,6 @@ int cas_dir_snapshot(struct dentry *dentry)
 	struct cas_node *node = INODE_TO_CAS(d_inode(dentry));
 	struct dir_snapshot_work_results res;
 
-	ktime_t t1, t2;
-	ktime_t traverse_time = 0;
-	ktime_t resolve_time = 0;
-
 	// Check if anything to do before setting up workers
 	if (!atomic_read(&node->dirtiness))
 		return 0;
@@ -459,16 +455,12 @@ int cas_dir_snapshot(struct dentry *dentry)
 	// TODO: Optimize this traversal; e.g. re-check a resolved leaf's parent
 	// directly instead of rescanning the whole tree on every pass.
 	do {
-		t1 = ktime_get();
 		err = cas_get_dirty_leafs(dentry, work_queue, &res,
 					  jobs_per_work);
 		if (unlikely(err))
 			goto out;
-		t2 = ktime_get();
-		traverse_time += (t2 - t1);
 
 		flush_workqueue(work_queue);
-		resolve_time += (ktime_get() - t2);
 		// Check for errors
 		if (atomic_read(&res.errors)) {
 			err = -EIO;
@@ -819,7 +811,7 @@ out_err:
 }
 
 int cas_create(struct mnt_idmap_type *mnt_userns, struct inode *dir,
-	       struct dentry *dentry, umode_t mode, bool excl)
+	       struct dentry *dentry, umode_t mode)
 {
 	int err;
 	struct cas_node *dir_node = INODE_TO_CAS(dir);
@@ -1421,7 +1413,7 @@ const struct inode_operations cas_dir_inode_operations = {
 	.rmdir = cas_rmdir,
 	.rename = cas_rename,
 	.link = cas_link,
-	.create = cas_create,
+	.create = cas_create_op,
 	.mknod = cas_mknod,
 	.getattr = cas_getattr,
 };

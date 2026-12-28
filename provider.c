@@ -782,8 +782,9 @@ int cas_provider_init(struct cas_provider *provider, struct casfs_sysfs *sysfs,
 		return -ENOMEM;
 	}
 
-	provider->notify_wq = alloc_workqueue(
-		provider->wq_name, WQ_UNBOUND | WQ_MEM_RECLAIM | WQ_SYSFS, 1);
+	provider->notify_wq =
+		alloc_workqueue("%s", WQ_UNBOUND | WQ_MEM_RECLAIM | WQ_SYSFS, 1,
+				provider->wq_name);
 	if (!provider->notify_wq) {
 		pr_err("Failed to create provider workqueue %s\n",
 		       provider->wq_name);

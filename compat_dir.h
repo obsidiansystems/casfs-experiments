@@ -132,6 +132,20 @@ static inline struct dentry *cas_mkdir_op(struct mnt_idmap_type *idmap,
 }
 #endif
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 3, 0)
+static inline int cas_create_op(struct mnt_idmap_type *idmap, struct inode *dir,
+				struct dentry *dentry, umode_t mode, bool excl)
+{
+	return cas_create(idmap, dir, dentry, mode);
+}
+#else
+static inline int cas_create_op(struct mnt_idmap_type *idmap, struct inode *dir,
+				struct dentry *dentry, umode_t mode)
+{
+	return cas_create(idmap, dir, dentry, mode);
+}
+#endif
+
 static inline void casfs_set_default_d_op(struct super_block *sb,
 					  const struct dentry_operations *ops)
 {

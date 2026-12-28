@@ -29,7 +29,12 @@
 #define file_mnt_idmap_fn file_mnt_idmap
 #define SET_MNT_IDMAPS(x) .old_mnt_idmap = x, .new_mnt_idmap = x
 #else
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0)
+/* Used as "struct mnt_idmap_type *", so this gives a pointer to const. */
+#define mnt_idmap_type mnt_idmap const
+#else
 #define mnt_idmap_type mnt_idmap
+#endif
 #define casfs_nop_idmap (&nop_mnt_idmap)
 #define mnt_idmap_fn mnt_idmap
 #define file_mnt_idmap_fn file_mnt_idmap

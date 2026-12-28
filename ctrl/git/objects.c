@@ -206,7 +206,7 @@ const struct inode_operations gitfs_objects_dir_inode_operations = {
 	.unlink = cas_unlink,
 	.rmdir = cas_rmdir,
 
-	.create = cas_create,
+	.create = cas_create_op,
 	.mknod = cas_mknod,
 	.getattr = cas_getattr,
 
@@ -476,7 +476,7 @@ const struct inode_operations gitfs_object_dir_inode_operations = {
 	.symlink = cas_symlink,
 	.unlink = cas_unlink,
 	.rmdir = cas_rmdir,
-	.create = cas_create,
+	.create = cas_create_op,
 	.mknod = cas_mknod,
 	.getattr = cas_getattr,
 };

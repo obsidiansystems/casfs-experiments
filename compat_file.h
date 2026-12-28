@@ -84,20 +84,6 @@ static inline void cas_init_kiocb(struct kiocb *ki, struct file *filp)
 #define init_sync_kiocb(ki, filp) init_kiocb(ki, filp)
 #endif
 
-static inline unsigned long
-casfs_mm_get_unmapped_area(struct mm_struct *mm, struct file *file,
-			   unsigned long addr, unsigned long len,
-			   unsigned long pgoff, unsigned long flags)
-{
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 10, 0)
-	return mm->get_unmapped_area(file, addr, len, pgoff, flags);
-#elif LINUX_VERSION_CODE < KERNEL_VERSION(7, 0, 0)
-	return mm_get_unmapped_area(mm, file, addr, len, pgoff, flags);
-#else
-	return mm_get_unmapped_area(file, addr, len, pgoff, flags);
-#endif
-}
-
 static inline int cas_compat_mmap(struct file *file, struct file *real_file,
 				  struct vm_area_struct *vma)
 {

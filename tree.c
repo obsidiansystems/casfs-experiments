@@ -137,7 +137,7 @@ int cas_tree_encode(struct cas_tree *tree, struct cas_node *node)
 	int err = 0;
 	struct cas_rb_node *n;
 	ssize_t p, size = 0;
-	int d, mode, sizes_len = 0;
+	int d, mode;
 	int64_t hash_size;
 	char scratch[32];
 	struct rb_node *rb_node;
@@ -159,8 +159,6 @@ int cas_tree_encode(struct cas_tree *tree, struct cas_node *node)
 			return -EINVAL;
 		size += CASFS_HASH_LEN + n->name_len + d +
 			2 /* space and zero */;
-
-		sizes_len++;
 	}
 
 	p = sprintf(scratch, "tree %ld", size);
