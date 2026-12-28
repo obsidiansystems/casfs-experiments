@@ -4,6 +4,7 @@
 config CASFS_FS
     tristate "Content-Addressable Storage File-System (CASFS)"
     depends on INET
+    depends on RUST
     select CRYPTO_LIB_SHA1
     select ZLIB_DEFLATE
     select ZLIB_INFLATE

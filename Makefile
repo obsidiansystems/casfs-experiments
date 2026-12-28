@@ -37,6 +37,7 @@ obj-m := casfs.o
 OBJECT_FILES_NON_STANDARD_casfs.o := y
 
 root_objs := \
+	casfs_main.o \
 	cache.o \
 	cas_ctrl.o \
 	cas_tap.o \
@@ -50,7 +51,6 @@ root_objs := \
 	file.o \
 	blob.o \
 	fs.o \
-	hash.o \
 	kcasfs.o \
 	node.o \
 	provider.o \
