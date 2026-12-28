@@ -9,6 +9,7 @@
 #include <linux/fs.h>
 #include "provider.h"
 #include "hash.h"
+#include "node.h"
 
 /* Create new file and hash written data (if hash==true)
  *   - cas_fstream_create  : create a new temporary file

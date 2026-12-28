@@ -6,7 +6,7 @@
 #include <uapi/linux/stat.h>
 #include <linux/fs.h>
 #include <linux/namei.h>
-#include "cas_zlib.h"
+#include "fstream.h"
 #include "casfs.h"
 #include "cache.h"
 #include "compat.h"
@@ -173,26 +173,6 @@ out:
 	return err;
 }
 
-static int cas_store_write_to_tmp(struct cas_store *store, const void *buf,
-				  size_t len, struct dentry **out_dentry);
-
-static int write_compresssed_to_tmp(struct cas_store *store, const void *buf,
-				    size_t len, struct dentry **dentry)
-{
-	void *dest;
-	size_t dest_sz;
-	int rc;
-
-	rc = casfs_deflate(&dest, &dest_sz, buf, len);
-	if (unlikely(rc != Z_OK))
-		return rc;
-
-	rc = cas_store_write_to_tmp(store, dest, dest_sz, dentry);
-	kfree(dest);
-
-	return rc;
-}
-
 static int cas_get_or_create_dir(struct path *parent, const char *child_name,
 				 struct path *path)
 {
@@ -214,8 +194,7 @@ static int cas_get_or_create_dir(struct path *parent, const char *child_name,
 }
 
 static int cas_store_init(struct path *parent, const char *dir,
-			  struct cas_store *store, bool compressed,
-			  struct cas_scratch *scratch)
+			  struct cas_store *store, struct cas_scratch *scratch)
 {
 	int err;
 	int i = 0, n;
@@ -243,12 +222,6 @@ static int cas_store_init(struct path *parent, const char *dir,
 			goto out_free_paths;
 		}
 	}
-	if (compressed) {
-		store->write_to_tmp = write_compresssed_to_tmp;
-	} else {
-		store->write_to_tmp = cas_store_write_to_tmp;
-	}
-
 	return 0;
 
 out_free_paths:
@@ -602,7 +575,7 @@ int cas_store_put_bytes(struct cas_store *store, const struct cas_hash *hash,
 	int err;
 	struct dentry *dentry;
 
-	err = store->write_to_tmp(store, buf, len, &dentry);
+	err = cas_store_write_to_tmp(store, buf, len, &dentry);
 	if (unlikely(err))
 		return err;
 
@@ -611,6 +584,27 @@ int cas_store_put_bytes(struct cas_store *store, const struct cas_hash *hash,
 		cas_scratch_remove(store->scratch, dentry);
 
 	dput(dentry);
+	return err;
+}
+
+static int cas_store_put_empty_tree(struct cas_store *store)
+{
+	int err;
+	struct cas_fstream *stream = cas_fstream_create_compressed(store, true);
+
+	if (IS_ERR(stream))
+		return PTR_ERR(stream);
+
+	err = cas_fstream_write(stream, cas_empty_dir_content,
+				cas_empty_dir_content_len);
+	if (likely(!err))
+		err = cas_fstream_flush(stream);
+	if (likely(!err))
+		err = cas_fstream_close(stream);
+	if (likely(!err))
+		err = cas_fstream_commit(stream);
+
+	cas_fstream_destroy(stream);
 	return err;
 }
 
@@ -630,7 +624,7 @@ int cas_cache_init(const char *dir, struct cas_cache *cache,
 		goto out;
 
 	err = cas_store_init(&cache->root_path, CAS_BLOBS_DIR, &cache->blobs,
-			     false, &cache->scratch);
+			     &cache->scratch);
 	if (unlikely(err))
 		goto out_put_path;
 
@@ -639,13 +633,11 @@ int cas_cache_init(const char *dir, struct cas_cache *cache,
 		goto out_destroy_blobs;
 
 	err = cas_store_init(&cache->root_path, CAS_OBJECTS_DIR,
-			     &cache->objects, true, &cache->scratch);
+			     &cache->objects, &cache->scratch);
 	if (unlikely(err))
 		goto out_destroy_blobs;
 
-	err = cas_store_put_bytes(&cache->objects, &cas_empty_dir_hash,
-				  cas_empty_dir_content,
-				  cas_empty_dir_content_len);
+	err = cas_store_put_empty_tree(&cache->objects);
 	if (unlikely(err))
 		goto out_destroy_objects;
 
@@ -658,7 +650,7 @@ int cas_cache_init(const char *dir, struct cas_cache *cache,
 	// content will not have any additional compression and be directly
 	// served to users.
 	err = cas_store_init(&cache->root_path, CAS_ARIS_DIR, &cache->aris,
-			     false, NULL);
+			     NULL);
 	if (unlikely(err))
 		goto out_destroy_objects;
 

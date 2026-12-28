@@ -43,9 +43,6 @@ struct cas_store {
 	struct path top_dir;
 	struct path prefix_dirs[CAS_STORE_PREFIX_COUNT];
 	struct cas_scratch *scratch;
-
-	int (*write_to_tmp)(struct cas_store *store, const void *buf,
-			    size_t len, struct dentry **out_dentry);
 };
 static inline struct file *
 cas_store_create_scratch_file(struct cas_store *store)

@@ -139,45 +139,4 @@ static inline struct kobj_type *casfs_ktype_ptr(const struct kobj_type *ktype)
 	return (void *)ktype;
 }
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
-/* Linux 6.12+ signature: kvrealloc(p, new_size, flags) */
-static inline void *casfs_kvrealloc(void *p, size_t old_size, size_t new_size,
-				    gfp_t flags)
-{
-	return kvrealloc(p, new_size, flags);
-}
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
-/* Linux 6.1 to 6.11 signature: kvrealloc(p, old_size, new_size, flags) */
-static inline void *casfs_kvrealloc(void *p, size_t old_size, size_t new_size,
-				    gfp_t flags)
-{
-	return kvrealloc(p, old_size, new_size, flags);
-}
-#else
-/* Fallback for pre-6.1 kernels lacking native kvrealloc */
-static inline void *casfs_kvrealloc(void *p, size_t old_size, size_t new_size,
-				    gfp_t flags)
-{
-	void *new_p;
-
-	if (new_size == 0) {
-		kvfree(p);
-		return NULL;
-	}
-
-	new_p = kvmalloc(new_size, flags);
-	if (!new_p)
-		return NULL;
-
-	if (p) {
-		size_t copy_sz = min(old_size, new_size);
-
-		memcpy(new_p, p, copy_sz);
-		kvfree(p);
-	}
-
-	return new_p;
-}
-#endif
-
 #endif /* _CASFS_COMPAT_H_ */
