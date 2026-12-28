@@ -1056,17 +1056,16 @@ int cas_rmdir(struct inode *dir, struct dentry *dentry)
 	return cas_remove(__func__, dir, dentry);
 }
 
+/* The order of the addresses keeps two of these from waiting for each other. */
 static void cas_lock_rename(struct inode *old_dir, struct inode *new_dir)
 {
-	if (old_dir == new_dir) {
-		cas_lock_node(old_dir);
-	} else if (old_dir < new_dir) {
-		cas_lock_node(old_dir);
-		cas_lock_node(new_dir);
-	} else {
-		cas_lock_node(new_dir);
-		cas_lock_node(old_dir);
-	}
+	if (old_dir > new_dir)
+		swap(old_dir, new_dir);
+
+	cas_lock_node(old_dir);
+	if (old_dir != new_dir)
+		mutex_lock_nested(&INODE_TO_CAS(new_dir)->lock,
+				  SINGLE_DEPTH_NESTING);
 }
 
 static void cas_unlock_rename(struct inode *old_dir, struct inode *new_dir)
