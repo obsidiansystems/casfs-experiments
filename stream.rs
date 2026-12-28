@@ -5,132 +5,25 @@
 //! Reading objects from a store and writing them to it, a piece at a time.
 
 use crate::{
-    ffi::{
-        self,
+    hash::Hash,
+    store::{
+        Scratch,
         Store, //
     },
-    hash::Hash, //
-};
-use core::ptr::{
-    null_mut,
-    NonNull, //
+    vfs::{
+        OwnedFile,
+        Path, //
+    }, //
 };
 use kernel::{
-    bindings,
     crypto::sha1::Sha1,
-    error::{
-        from_err_ptr,
-        to_result, //
-    },
     page::PAGE_SIZE,
     prelude::*,
-    task::Task,
     zlib::{
         Deflate,
         Inflate, //
-    },
+    }, //
 };
-
-/// A reference to a path.
-///
-/// # Invariants
-///
-/// This owns a reference to the path.
-pub(crate) struct Path(bindings::path);
-
-impl Path {
-    /// # Safety
-    ///
-    /// The caller must own a reference to `path`, which it passes on.
-    pub(crate) unsafe fn from_raw(path: bindings::path) -> Self {
-        // INVARIANT: The caller promises this.
-        Self(path)
-    }
-}
-
-impl Drop for Path {
-    fn drop(&mut self) {
-        // SAFETY: By the type invariant this owns a reference.
-        unsafe { bindings::path_put(&self.0) };
-    }
-}
-
-/// An open file that nothing else uses.
-///
-/// # Invariants
-///
-/// This owns a reference to the file.
-struct OwnedFile(NonNull<bindings::file>);
-
-impl OwnedFile {
-    fn open(path: &Path) -> Result<Self> {
-        // SAFETY: `path` is valid, and the credentials of the current task can only be changed by
-        // that task.
-        let file = from_err_ptr(unsafe {
-            bindings::dentry_open(
-                &path.0,
-                (bindings::O_RDONLY | bindings::O_LARGEFILE) as c_int,
-                (*Task::current_raw()).cred,
-            )
-        })?;
-        // INVARIANT: `dentry_open()` returned a new file.
-        NonNull::new(file).map(Self).ok_or(EINVAL)
-    }
-
-    /// Creates a file in the scratch directory of `store`.
-    fn create_scratch(store: &Store) -> Result<Self> {
-        // SAFETY: `store` is valid.
-        let file = from_err_ptr(unsafe {
-            ffi::casfs_helper_create_scratch_file(core::ptr::from_ref(store).cast_mut())
-        })?;
-        // INVARIANT: This is a new file.
-        NonNull::new(file).map(Self).ok_or(EINVAL)
-    }
-
-    fn size(&self) -> u64 {
-        // SAFETY: The file is open, so its inode is valid.
-        unsafe { bindings::i_size_read((*self.0.as_ptr()).f_inode) as u64 }
-    }
-
-    /// Reads up to `buf.len()` bytes at `pos`, and advances it. Returns 0 at the end of the file.
-    fn read(&self, buf: &mut [u8], pos: &mut i64) -> Result<usize> {
-        // SAFETY: The file is open, and `buf` is valid for writes of `buf.len()` bytes.
-        let n = unsafe {
-            bindings::kernel_read(self.0.as_ptr(), buf.as_mut_ptr().cast(), buf.len(), pos)
-        };
-        usize::try_from(n).map_err(|_| Error::from_errno(n as c_int))
-    }
-
-    /// Writes all of `buf` at `pos`, and advances it.
-    fn write_all(&self, mut buf: &[u8], pos: &mut i64) -> Result {
-        while !buf.is_empty() {
-            // SAFETY: The file is open, and `buf` is valid for reads of `buf.len()` bytes.
-            let n = unsafe {
-                bindings::kernel_write(self.0.as_ptr(), buf.as_ptr().cast(), buf.len(), pos)
-            };
-            match usize::try_from(n) {
-                Ok(0) => return Err(EIO),
-                Ok(n) => buf = &buf[n..],
-                Err(_) => return Err(Error::from_errno(n as c_int)),
-            }
-        }
-        Ok(())
-    }
-
-    /// Closes the file. Unlike dropping it, this returns errors.
-    fn close(self) -> Result {
-        let file = core::mem::ManuallyDrop::new(self);
-        // SAFETY: By the type invariant this owns a reference, which is not used after this.
-        to_result(unsafe { bindings::filp_close(file.0.as_ptr(), null_mut()) })
-    }
-}
-
-impl Drop for OwnedFile {
-    fn drop(&mut self) {
-        // SAFETY: By the type invariant this owns a reference.
-        unsafe { bindings::filp_close(self.0.as_ptr(), null_mut()) };
-    }
-}
 
 /// A page of memory with unread data in it.
 struct Buffer {
@@ -178,7 +71,7 @@ pub(crate) struct Reader {
 impl Reader {
     pub(crate) fn open(path: &Path, compressed: bool) -> Result<Self> {
         Ok(Self {
-            file: OwnedFile::open(path)?,
+            file: path.open()?,
             pos: 0,
             inflate: if compressed {
                 Some((Inflate::new()?, Buffer::new()?))
@@ -295,31 +188,6 @@ pub(crate) fn parse(digits: &[u8], radix: u32) -> Result<u64> {
     u64::from_str_radix(digits, radix).map_err(|_| EINVAL)
 }
 
-/// A file in the scratch directory of a store. It is removed, unless it is moved into the store.
-///
-/// # Invariants
-///
-/// This owns a reference to `dentry`.
-struct Scratch<'a> {
-    store: &'a Store,
-    dentry: NonNull<bindings::dentry>,
-    moved: bool,
-}
-
-impl Drop for Scratch<'_> {
-    fn drop(&mut self) {
-        let dentry = self.dentry.as_ptr();
-        if !self.moved {
-            // SAFETY: `dentry` is in the scratch directory of `store`.
-            unsafe {
-                ffi::casfs_helper_remove_scratch(core::ptr::from_ref(self.store).cast_mut(), dentry)
-            };
-        }
-        // SAFETY: By the type invariant this owns a reference.
-        unsafe { bindings::dput(dentry) };
-    }
-}
-
 /// Writes an object.
 pub(crate) struct Writer<'a> {
     // The file has to be closed before it is removed, so this comes before `scratch`.
@@ -343,17 +211,10 @@ impl<'a> Writer<'a> {
             None
         };
 
-        let file = OwnedFile::create_scratch(store)?;
-        // SAFETY: The file is open, so it has a dentry.
-        let dentry = unsafe { ffi::casfs_helper_get_file_dentry(file.0.as_ptr()) };
+        let file = store.create()?;
         Ok(Self {
+            scratch: Scratch::new(store, file.dentry()),
             file,
-            // INVARIANT: The function above took a reference.
-            scratch: Scratch {
-                store,
-                dentry: NonNull::new(dentry).ok_or(EINVAL)?,
-                moved: false,
-            },
             pos: 0,
             deflate,
             sha1: Sha1::new(),
@@ -409,30 +270,12 @@ pub(crate) struct Finished<'a> {
 
 impl Finished<'_> {
     /// Moves the object into the store, where its hash is its name.
-    pub(crate) fn commit(mut self) -> Result {
-        // SAFETY: The store and the dentry are valid.
-        to_result(unsafe {
-            ffi::cas_store_put_file(
-                core::ptr::from_ref(self.scratch.store).cast_mut(),
-                &self.hash,
-                self.scratch.dentry.as_ptr(),
-            )
-        })?;
-        self.scratch.moved = true;
-        Ok(())
+    pub(crate) fn commit(self) -> Result {
+        self.scratch.commit(&self.hash)
     }
 
     /// Moves the object into the store as the sizes of the entries of `tree`.
-    pub(crate) fn commit_sizes_of(mut self, tree: &Hash) -> Result {
-        // SAFETY: The store and the dentry are valid.
-        to_result(unsafe {
-            ffi::cas_store_put_meta_tree_file(
-                core::ptr::from_ref(self.scratch.store).cast_mut(),
-                tree,
-                self.scratch.dentry.as_ptr(),
-            )
-        })?;
-        self.scratch.moved = true;
-        Ok(())
+    pub(crate) fn commit_sizes_of(self, tree: &Hash) -> Result {
+        self.scratch.commit_sizes_of(tree)
     }
 }

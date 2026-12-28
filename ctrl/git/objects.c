@@ -437,8 +437,8 @@ static int gitfs_object_file_open(struct inode *inode, struct file *file)
 		return cas_open(inode, file);
 	}
 
-	scratch_file = cas_store_create_scratch_file_inum(&fs->cache.blobs,
-							  inode->i_ino);
+	scratch_file = cas_store_create_scratch_file_inum(
+		cas_cache_blobs(fs->cache), inode->i_ino);
 	if (IS_ERR(scratch_file)) {
 		rc = PTR_ERR(scratch_file);
 		cas_unlock_node(inode);

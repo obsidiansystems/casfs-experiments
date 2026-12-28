@@ -36,12 +36,12 @@ static inline enum cas_req_obj_type cas_blob_backend_type(struct cas_blob *blob)
 	return (enum cas_req_obj_type)node->backend_type;
 }
 
-static inline struct cas_store *cas_blob_store(struct cas_blob *blob)
+static inline const struct cas_store *cas_blob_store(struct cas_blob *blob)
 {
 	struct cas_node *node = container_of(blob, struct cas_node, blob);
 	struct cas_fs *fs = SB_TO_FS(CAS_TO_INODE(node)->i_sb);
 
-	return &fs->cache.blobs;
+	return cas_cache_blobs(fs->cache);
 }
 
 static inline unsigned long cas_blob_file_inum(struct cas_blob *blob)

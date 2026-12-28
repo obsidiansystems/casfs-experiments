@@ -150,8 +150,8 @@ struct inode *cas_new_inode_locked(struct super_block *sb)
 	ts = casfs_inode_set_ctime_current(inode);
 	casfs_inode_set_mtime_to_ts(inode, ts);
 	casfs_inode_set_atime_to_ts(inode, ts);
-	inode->i_uid = fs->cache_root_inode->i_uid;
-	inode->i_gid = fs->cache_root_inode->i_gid;
+	inode->i_uid = d_inode(cas_cache_root(fs->cache)->dentry)->i_uid;
+	inode->i_gid = d_inode(cas_cache_root(fs->cache)->dentry)->i_gid;
 	inode->i_link = NULL;
 
 	return inode;

@@ -117,10 +117,8 @@ static int cas_show_options(struct seq_file *m, struct dentry *root)
 		seq_escape(m, fs->cache_dir_str, " \t\n\\,");
 	}
 
-	if (fs->cache.scratch.name) {
-		seq_puts(m, ",scratch=");
-		seq_escape(m, fs->cache.scratch.name, " \t\n\\,");
-	}
+	seq_puts(m, ",scratch=");
+	seq_escape(m, cas_cache_scratch_name(fs->cache), " \t\n\\,");
 
 	if (fs->cache_socket_str) {
 		seq_puts(m, ",socket=");
@@ -345,9 +343,8 @@ int cas_fill_super(struct super_block *sb, struct fs_context *fc)
 		}
 	}
 
-	err = cas_cache_init(fs->cache_dir_str, &fs->cache,
-			     opts->cache_scratch);
-	if (unlikely(err)) {
+	fs->cache = cas_cache_create(fs->cache_dir_str, opts->cache_scratch);
+	if (IS_ERR(fs->cache)) {
 		err = -EINVAL;
 		goto out_free_fs;
 	}
@@ -380,14 +377,12 @@ int cas_fill_super(struct super_block *sb, struct fs_context *fc)
 		fs->debugfs_root = NULL;
 	}
 
-	err = cas_provider_init(&fs->provider, &fs->sysfs, &fs->cache,
+	err = cas_provider_init(&fs->provider, &fs->sysfs, fs->cache,
 				fs->cache_socket_str, fs->fetch_timeout,
 				fs->debugfs_root, fs->instance_ida);
 
 	if (unlikely(err))
 		goto out_destroy_provider;
-
-	fs->cache_root_inode = d_inode(fs->cache.root_path.dentry);
 
 	snprintf(fs->cache_name, sizeof(fs->cache_name), "casfs_node_%d",
 		 fs->instance_ida);
@@ -449,7 +444,7 @@ out_destroy_provider:
 out_destroy_sysfs:
 	casfs_sysfs_unregister(&fs->sysfs);
 out_destroy_cache:
-	cas_cache_destroy(&fs->cache);
+	cas_cache_destroy(fs->cache);
 	debugfs_remove_recursive(fs->debugfs_root);
 out_free_fs:
 	kfree(fs->cache_dir_str);
@@ -498,7 +493,7 @@ void cas_put_super(struct super_block *sb)
 
 	cas_provider_destroy(&fs->provider);
 
-	cas_cache_destroy(&fs->cache);
+	cas_cache_destroy(fs->cache);
 
 	kfree(fs->cache_dir_str);
 	kfree(fs->cache_socket_str);
@@ -525,7 +520,7 @@ static int cas_statfs(struct dentry *dentry, struct kstatfs *statfs)
 	struct super_block *sb = dentry->d_sb;
 	struct cas_fs *fs = SB_TO_FS(sb);
 
-	err = vfs_statfs(&fs->cache.root_path, statfs);
+	err = vfs_statfs(cas_cache_root(fs->cache), statfs);
 	if (unlikely(err))
 		return err;
 
@@ -552,7 +547,8 @@ struct super_operations cas_super_ops = { .alloc_inode = cas_alloc_inode,
 int cas_fs_new_blob(struct cas_fs *fs, const struct cas_hash *hash,
 		    const void *buf, size_t len)
 {
-	int err = cas_store_put_bytes(&fs->cache.blobs, hash, buf, len);
+	int err = cas_store_put_bytes(cas_cache_blobs(fs->cache), hash, buf,
+				      len);
 
 	if (likely(!err))
 		cas_provider_queue_new_object(&fs->provider, hash,

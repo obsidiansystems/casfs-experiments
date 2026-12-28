@@ -31,6 +31,4 @@ int cas_tree_store(struct cas_fs *fs, struct cas_node *dir,
 		   const struct cas_hash *old_hash, struct cas_hash *hash,
 		   u64 *len);
 
-int cas_tree_store_empty(struct cas_store *store);
-
 #endif /* _CASFS_TREE_H_ */

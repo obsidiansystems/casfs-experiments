@@ -48,6 +48,9 @@ impl Hash {
         Ok(hash)
     }
 
+    /// The hash of a blob without content.
+    pub(crate) const EMPTY_FILE: Self = known(b"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
+
     /// Parses a hash from exactly [`HEX_LEN`] hexadecimal digits.
     const fn from_hex(hex: &[u8]) -> Option<Self> {
         if hex.len() != HEX_LEN {
@@ -135,6 +138,15 @@ impl Hash {
     }
 }
 
+impl kernel::fmt::Display for Hash {
+    fn fmt(&self, f: &mut kernel::fmt::Formatter<'_>) -> kernel::fmt::Result {
+        for byte in self.bytes {
+            write!(f, "{byte:02x}")?;
+        }
+        Ok(())
+    }
+}
+
 const fn hex_digit(c: u8) -> Option<u8> {
     match c {
         b'0'..=b'9' => Some(c - b'0'),
@@ -171,7 +183,7 @@ const fn known(hex: &[u8]) -> Hash {
 static cas_zero_hash: Hash = Hash::ZERO;
 
 #[no_mangle]
-static cas_empty_file_hash: Hash = known(b"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
+static cas_empty_file_hash: Hash = Hash::EMPTY_FILE;
 
 #[no_mangle]
 static cas_empty_dir_hash: Hash = known(b"4b825dc642cb6eb9a060e54bf8d69288fbee4904");

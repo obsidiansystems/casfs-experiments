@@ -13,24 +13,9 @@ struct cas_provider *casfs_helper_provider(struct cas_fs *fs)
 	return &fs->provider;
 }
 
-struct cas_store *casfs_helper_object_store(struct cas_fs *fs)
+const struct cas_store *casfs_helper_object_store(struct cas_fs *fs)
 {
-	return cas_fs_object_store(fs);
-}
-
-struct file *casfs_helper_create_scratch_file(struct cas_store *store)
-{
-	return cas_store_create_scratch_file(store);
-}
-
-void casfs_helper_remove_scratch(struct cas_store *store, struct dentry *dentry)
-{
-	cas_store_remove_scratch(store, dentry);
-}
-
-struct dentry *casfs_helper_get_file_dentry(struct file *file)
-{
-	return dget(file_dentry(file));
+	return cas_cache_objects(fs->cache);
 }
 
 struct cas_rb_node *casfs_helper_first_entry(struct cas_node *dir)

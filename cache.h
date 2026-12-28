@@ -7,101 +7,54 @@
 #define _CACHE_H_
 
 #include <linux/fs.h>
-#include <linux/fs_struct.h>
 #include "hash.h"
 
-#define CAS_STORE_PREFIX_HEX_DIGITS 3
-#define CAS_STORE_PREFIX_COUNT (1 << (4 * CAS_STORE_PREFIX_HEX_DIGITS))
-#define CAS_STORE_SCRATCH_DIR_MASK 0xFF
+/* A directory of files named by their hash. */
+struct cas_store;
 
-struct cas_scratch {
-	char *name;
-	atomic64_t next_id;
-	struct fs_struct *fs_struct;
-	struct path top;
-	struct path inodes[CAS_STORE_SCRATCH_DIR_MASK + 1];
-};
-
-// Initialize the scratch area under the input parent with directory name dirname
-// this will fail if the dirname already exists as we want to start with a blank
-// slate for now.
-extern int cas_scratch_init(struct cas_scratch *scratch, struct path *parent,
-			    const char *dirname);
-extern void cas_scratch_destroy(struct cas_scratch *scratch);
-extern struct dentry *cas_scratch_create(struct cas_scratch *scratch);
-extern struct dentry *cas_scratch_create_inum(struct cas_scratch *scratch,
-					      unsigned long inum);
-extern void cas_scratch_remove(struct cas_scratch *store,
-			       struct dentry *dentry);
-extern struct file *cas_scratch_create_file(struct cas_scratch *scratch);
-extern struct file *cas_scratch_create_file_inum(struct cas_scratch *scratch,
-						 unsigned long inum);
-
-struct cas_store {
-	struct cred *cred;
-	struct user_namespace *user_ns;
-	struct path top_dir;
-	struct path prefix_dirs[CAS_STORE_PREFIX_COUNT];
-	struct cas_scratch *scratch;
-};
-static inline struct file *
-cas_store_create_scratch_file(struct cas_store *store)
-{
-	return cas_scratch_create_file(store->scratch);
-}
-static inline struct file *
-cas_store_create_scratch_file_inum(struct cas_store *store, unsigned long inum)
-{
-	return cas_scratch_create_file_inum(store->scratch, inum);
-}
-static inline void cas_store_remove_scratch(struct cas_store *store,
-					    struct dentry *dentry)
-{
-	return cas_scratch_remove(store->scratch, dentry);
-}
-extern int cas_store_get_path(struct cas_store *store,
-			      const struct cas_hash *hash, struct path *path);
-extern int cas_store_put_bytes(struct cas_store *store,
-			       const struct cas_hash *hash, const void *buf,
-			       size_t len);
-extern int cas_store_put_file(struct cas_store *store,
-			      const struct cas_hash *hash,
+/*
+ * Files that are not complete yet. The one for an inode is emptied if it
+ * exists.
+ */
+struct file *cas_store_create_scratch_file(const struct cas_store *store);
+struct file *cas_store_create_scratch_file_inum(const struct cas_store *store,
+						unsigned long inum);
+void cas_store_remove_scratch(const struct cas_store *store,
 			      struct dentry *dentry);
 
-extern int cas_store_put_meta_tree_file(struct cas_store *store,
-					const struct cas_hash *hash,
-					struct dentry *dentry);
+/* If this fails, the scratch file still has to be removed. */
+int cas_store_put_file(const struct cas_store *store,
+		       const struct cas_hash *hash, struct dentry *dentry);
+int cas_store_put_bytes(const struct cas_store *store,
+			const struct cas_hash *hash, const void *buf,
+			size_t len);
+int cas_store_get_path(const struct cas_store *store,
+		       const struct cas_hash *hash, struct path *path);
 
-struct cas_cache {
-	struct cred *cred;
-	struct user_namespace *user_ns;
-	struct path root_path;
-	struct cas_store blobs;
-	struct cas_store objects;
-	struct cas_store aris;
-	struct cas_scratch scratch;
-};
+struct cas_cache;
 
-extern int cas_cache_init(const char *dir, struct cas_cache *cache,
-			  const char *scratch_dir);
-extern void cas_cache_destroy(struct cas_cache *cache);
-extern int cas_cache_get_blob_bytes(struct cas_cache *cache,
-				    const struct cas_hash *hash,
-				    void **read_buf, ssize_t *file_size);
-extern int cas_cache_query_object(struct cas_cache *cache,
-				  const struct cas_hash *hash);
-extern int cas_cache_query_tree(struct cas_cache *cache,
-				const struct cas_hash *hash);
-extern int cas_cache_query_blob(struct cas_cache *cache,
-				const struct cas_hash *hash);
-extern int cas_cache_object_path(struct cas_cache *cache,
+struct cas_cache *cas_cache_create(const char *dir, const char *scratch_name);
+void cas_cache_destroy(struct cas_cache *cache);
+
+const struct cas_store *cas_cache_blobs(const struct cas_cache *cache);
+const struct cas_store *cas_cache_objects(const struct cas_cache *cache);
+const struct cas_store *cas_cache_aris(const struct cas_cache *cache);
+const struct path *cas_cache_root(const struct cas_cache *cache);
+const char *cas_cache_scratch_name(const struct cas_cache *cache);
+
+/* The buffer has to be freed with kfree(). */
+int cas_cache_get_blob_bytes(const struct cas_cache *cache,
+			     const struct cas_hash *hash, void **read_buf,
+			     ssize_t *file_size);
+int cas_cache_blob_size(const struct cas_cache *cache,
+			const struct cas_hash *hash, ssize_t *size);
+int cas_cache_query_object(const struct cas_cache *cache,
+			   const struct cas_hash *hash);
+int cas_cache_query_tree(const struct cas_cache *cache,
+			 const struct cas_hash *hash);
+int cas_cache_query_blob(const struct cas_cache *cache,
+			 const struct cas_hash *hash);
+int cas_cache_get_meta_tree_path(const struct cas_cache *cache,
 				 const struct cas_hash *hash,
 				 struct path *path);
-extern int cas_cache_blob_path(struct cas_cache *cache,
-			       const struct cas_hash *hash, struct path *path);
-extern int cas_cache_blob_size(struct cas_cache *cache,
-			       const struct cas_hash *hash, ssize_t *size);
-extern int cas_cache_get_meta_tree_path(struct cas_cache *cache,
-					const struct cas_hash *hash,
-					struct path *path);
 #endif /*_CACHE_H_*/

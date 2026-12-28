@@ -38,7 +38,6 @@ OBJECT_FILES_NON_STANDARD_casfs.o := y
 
 root_objs := \
 	casfs_main.o \
-	cache.o \
 	cas_ctrl.o \
 	cas_tap.o \
 	cas_zlib.o \

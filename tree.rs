@@ -11,17 +11,17 @@ use crate::{
         self,
         DirIndexEntry,
         Fs,
-        Node,
-        Store, //
+        Node, //
     },
     hash::Hash,
     object::ObjectType,
+    store::Store,
     stream::{
         parse,
-        Path,
         Reader,
         Writer, //
     },
+    vfs::Path, //
 };
 use core::{
     fmt::Write,
@@ -218,7 +218,7 @@ unsafe fn store(fs: &Fs, dir: *mut Node, old_hash: &Hash) -> Result<Option<(Hash
 }
 
 /// Stores the tree without entries.
-fn store_empty(store: &Store) -> Result {
+pub(crate) fn store_empty(store: &Store) -> Result {
     let mut git = Writer::new(store, true)?;
     git.write(b"tree 0\0")?;
     let git = git.finish()?;
@@ -315,18 +315,6 @@ unsafe extern "C" fn cas_tree_store(
             }
             1
         }
-        Err(e) => e.to_errno(),
-    }
-}
-
-/// # Safety
-///
-/// `store` must be valid.
-#[no_mangle]
-unsafe extern "C" fn cas_tree_store_empty(store: *mut Store) -> c_int {
-    // SAFETY: The caller promises that `store` is valid.
-    match store_empty(unsafe { &*store }) {
-        Ok(()) => 0,
         Err(e) => e.to_errno(),
     }
 }

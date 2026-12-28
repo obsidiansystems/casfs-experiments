@@ -42,10 +42,9 @@ struct cas_fs {
 	char *cache_dir_str;
 	char *cache_socket_str;
 	char *init_hash_hex;
-	struct cas_cache cache;
+	struct cas_cache *cache;
 	bool is_local;
 	struct cas_provider provider;
-	struct inode *cache_root_inode;
 	struct dentry *debugfs_root;
 	struct casfs_sysfs sysfs;
 
@@ -87,11 +86,6 @@ extern int cas_fill_super(struct super_block *sb, struct fs_context *fc);
 extern struct inode *cas_alloc_inode(struct super_block *sb);
 
 extern void cas_put_super(struct super_block *sb);
-
-static inline struct cas_store *cas_fs_object_store(struct cas_fs *fs)
-{
-	return &fs->cache.objects;
-}
 
 extern int cas_fs_new_blob(struct cas_fs *fs, const struct cas_hash *hash,
 			   const void *buf, size_t len);

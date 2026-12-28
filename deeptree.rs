@@ -11,10 +11,8 @@ use crate::{
     },
     hash::Hash,
     object::ObjectType,
-    stream::{
-        Path,
-        Reader, //
-    },
+    stream::Reader,
+    vfs::Path, //
 };
 use core::mem::MaybeUninit;
 use kernel::{

@@ -90,7 +90,7 @@ struct cas_notify_work {
 struct cas_provider_file {
 	struct cas_provider *provider;
 	struct file *filp;
-	struct cas_store *store;
+	const struct cas_store *store;
 	enum cas_req_obj_type type;
 };
 
@@ -1321,13 +1321,13 @@ static int cas_provider_fetch_ari_on_miss(struct cas_provider *provider,
 int cas_provider_get_blob_path(struct cas_provider *provider,
 			       const struct cas_hash *hash, struct path *path)
 {
-	int err = cas_store_get_path(&provider->cache->blobs, hash, path);
+	int err = cas_store_get_path(cas_cache_blobs(provider->cache), hash, path);
 
 	if (err) {
 		err = cas_provider_fetch_on_miss(provider, hash, cas_type_blob,
 						 err);
 		if (likely(!err))
-			err = cas_store_get_path(&provider->cache->blobs, hash,
+			err = cas_store_get_path(cas_cache_blobs(provider->cache), hash,
 						 path);
 	}
 
@@ -1436,7 +1436,7 @@ int cas_provider_query_stat(struct cas_provider *provider,
 
 	if (err == 0) {
 		type = cas_type_object;
-		err = cas_cache_object_path(provider->cache, hash, &path);
+		err = cas_store_get_path(cas_cache_objects(provider->cache), hash, &path);
 		if (err == 0)
 			goto out_cached;
 		return cas_provider_error(err);
@@ -1447,7 +1447,7 @@ int cas_provider_query_stat(struct cas_provider *provider,
 	err = cas_cache_query_blob(provider->cache, hash);
 	if (err == 0) {
 		type = cas_type_blob;
-		err = cas_cache_blob_path(provider->cache, hash, &path);
+		err = cas_store_get_path(cas_cache_blobs(provider->cache), hash, &path);
 		if (err == 0)
 			goto out_cached;
 		return cas_provider_error(err);
@@ -1474,9 +1474,9 @@ int cas_provider_path(struct cas_provider *provider, enum cas_req_obj_type type,
 		      const struct cas_hash *hash, struct path *path)
 {
 	int err = -EINVAL;
-	struct cas_store *store = (type == cas_type_blob) ?
-					  &provider->cache->blobs :
-					  &provider->cache->objects;
+	const struct cas_store *store = (type == cas_type_blob) ?
+					  cas_cache_blobs(provider->cache) :
+					  cas_cache_objects(provider->cache);
 
 	if (type == cas_type_ari)
 		return err;
@@ -1509,12 +1509,12 @@ int cas_provider_ari_path(struct cas_provider *provider, const char *ari,
 		return -EINVAL;
 
 	cas_hash_bytes(ari, len, &hash);
-	err = cas_store_get_path(&provider->cache->aris, &hash, path);
+	err = cas_store_get_path(cas_cache_aris(provider->cache), &hash, path);
 
 	if (err) {
 		err = cas_provider_fetch_ari_on_miss(provider, ari, err);
 		if (likely(!err))
-			err = cas_store_get_path(&provider->cache->aris, &hash,
+			err = cas_store_get_path(cas_cache_aris(provider->cache), &hash,
 						 path);
 	}
 	return cas_provider_error(err);
@@ -1526,7 +1526,7 @@ int cas_provider_tree_paths(struct cas_provider *provider,
 {
 	int err = 0;
 
-	err = cas_cache_object_path(provider->cache, hash, path);
+	err = cas_store_get_path(cas_cache_objects(provider->cache), hash, path);
 	if (unlikely(err))
 		return err;
 
@@ -1543,16 +1543,16 @@ struct cas_provider_file *cas_provider_new_file(struct cas_provider *provider,
 {
 	int rc = 0;
 	struct cas_provider_file *file = NULL;
-	struct cas_store *store = NULL;
+	const struct cas_store *store = NULL;
 
 	switch (type) {
 	case cas_type_blob:
-		store = &provider->cache->blobs;
+		store = cas_cache_blobs(provider->cache);
 		break;
 	case cas_type_tree:
 	case cas_type_object:
 	default:
-		store = &provider->cache->objects;
+		store = cas_cache_objects(provider->cache);
 		break;
 	}
 
