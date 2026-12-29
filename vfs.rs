@@ -60,6 +60,20 @@ fn qstr(name: &[u8]) -> bindings::qstr {
     }
 }
 
+/// Makes a `struct qstr` with the hash that names in the directory `dir` have. The caller must not
+/// use it for longer than `name`.
+///
+/// # Safety
+///
+/// `dir` must be valid.
+pub(crate) unsafe fn qstr_in(dir: *mut bindings::dentry, name: &[u8]) -> bindings::qstr {
+    let mut result = qstr(name);
+    // SAFETY: The name is valid, and the directory is only used as a number.
+    result.__bindgen_anon_1.__bindgen_anon_1.hash =
+        unsafe { bindings::full_name_hash(dir.cast(), name.as_ptr().cast(), name.len() as u32) };
+    result
+}
+
 /// A reference to a dentry with an inode.
 ///
 /// # Invariants
@@ -85,6 +99,15 @@ impl Dentry {
         // SAFETY: The caller promises that `dentry` is valid.
         unsafe { bindings::dget(dentry) };
         // INVARIANT: The reference was just taken.
+        // SAFETY: A valid pointer is not null.
+        Self(unsafe { NonNull::new_unchecked(dentry) })
+    }
+
+    /// # Safety
+    ///
+    /// The caller must own a reference to `dentry`, which it passes on. It must be positive.
+    pub(crate) unsafe fn from_raw(dentry: *mut bindings::dentry) -> Self {
+        // INVARIANT: The caller promises this.
         // SAFETY: A valid pointer is not null.
         Self(unsafe { NonNull::new_unchecked(dentry) })
     }

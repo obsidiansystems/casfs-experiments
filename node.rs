@@ -81,6 +81,12 @@ pub(crate) enum Backend {
 /// `cas_type_blob`
 const BACKEND_BLOB: u8 = 0;
 
+/// `cas_type_tree`
+const BACKEND_TREE: u8 = 1;
+
+/// `cas_type_object`
+const BACKEND_OBJECT: u8 = 2;
+
 /// `cas_type_ari`
 const BACKEND_ARI: u8 = 3;
 
@@ -183,6 +189,11 @@ impl Node {
         unsafe { bindings::atomic_read(&raw const (*self.data()).dirtiness) }
     }
 
+    pub(crate) fn add_dirtiness(&self, n: i32) {
+        // SAFETY: The counter is valid.
+        unsafe { bindings::atomic_add(n, &raw mut (*self.data()).dirtiness) };
+    }
+
     pub(crate) fn is_dirty(&self) -> bool {
         self.dirtiness() != 0
     }
@@ -217,8 +228,60 @@ impl Node {
         self.hashes().0
     }
 
+    /// Initializes everything but the inode itself.
+    ///
+    /// # Safety
+    ///
+    /// `inode` must be a new inode of this file system that nothing else uses.
+    pub(crate) unsafe fn init(
+        inode: *mut bindings::inode,
+        kind: ObjectType,
+        hash: &Hash,
+        size: i64,
+    ) {
+        let is_internal = kind == ObjectType::GIT_OBJECTS_DIR || kind == ObjectType::GIT_OBJECT_DIR;
+        let is_special = kind == ObjectType::FIFO || kind == ObjectType::SOCKET;
+        let backend = match kind {
+            ObjectType::COMMIT => BACKEND_OBJECT,
+            kind if kind.is_dir() => BACKEND_TREE,
+            _ => BACKEND_BLOB,
+        };
+        // SAFETY: The caller promises that nothing else uses this. What was there before was
+        // freed, or is not initialized.
+        unsafe {
+            let data: *mut Data = inode.cast();
+            (&raw mut (*data).kind).write(kind);
+            (&raw mut (*data).hash).write(*hash);
+            (&raw mut (*data).commit_hash).write(Hash::ZERO);
+            (&raw mut (*data).debug).write(false);
+            (&raw mut (*data).is_excluded).write(is_internal || is_special);
+            (&raw mut (*data).is_loaded).write(is_internal);
+            (&raw mut (*data).backend).write(backend);
+            (&raw mut (*data).dirtiness).write(bindings::atomic_t { counter: 0 });
+            (&raw mut (*data).index).write(Index::new());
+            (&raw mut (*data).names_hash_valid).write(false);
+            (&raw mut (*data).names_hash).write(Hash::ZERO);
+            (&raw mut (*data).backing).write(bindings::path::default());
+            (&raw mut (*data).generation).write(0);
+            (&raw mut (*data).ari).write(core::ptr::null());
+            (&raw mut (*data).link).write(core::ptr::null_mut());
+            ffi::casfs_helper_init_locks(inode.cast(), kind.is_dir());
+            bindings::i_size_write(inode, size);
+        }
+    }
+
+    pub(crate) fn set_commit_hash(&self, hash: &Hash) {
+        // SAFETY: The lock is valid, and it protects what is written.
+        unsafe {
+            let lock = &raw mut (*self.data()).hash_lock;
+            bindings::spin_lock(lock);
+            (&raw mut (*self.data()).commit_hash).write(*hash);
+            bindings::spin_unlock(lock);
+        }
+    }
+
     /// Changes the hash and the size.
-    fn set_hash(&self, hash: &Hash, size: i64) {
+    pub(crate) fn set_hash(&self, hash: &Hash, size: i64) {
         // SAFETY: The lock is valid, and it protects what is written.
         unsafe {
             let lock = &raw mut (*self.data()).hash_lock;
@@ -238,6 +301,15 @@ impl Node {
     pub(crate) fn lock(&self) -> Locked<'_> {
         // SAFETY: The lock is valid.
         unsafe { bindings::mutex_lock(&raw mut (*self.data()).lock) };
+        // INVARIANT: The lock was just taken.
+        Locked(self)
+    }
+
+    /// Takes the lock while that of another directory is held. The caller has to make sure that
+    /// nothing takes both in the other order.
+    pub(crate) fn lock_second(&self) -> Locked<'_> {
+        // SAFETY: The lock is valid.
+        unsafe { ffi::casfs_helper_lock_second(self.as_ptr()) };
         // INVARIANT: The lock was just taken.
         Locked(self)
     }
@@ -276,6 +348,11 @@ impl<'a> Locked<'a> {
         core::mem::ManuallyDrop::new(Self(node))
     }
 
+    /// Returns the inode, for longer than this holds its lock.
+    pub(crate) fn node(&self) -> &'a Node {
+        self.0
+    }
+
     pub(crate) fn index(&self) -> &Index {
         // SAFETY: By the type invariant nothing else changes this.
         unsafe { &(*self.0.data()).index }
@@ -284,6 +361,55 @@ impl<'a> Locked<'a> {
     pub(crate) fn index_mut(&mut self) -> &mut Index {
         // SAFETY: By the type invariant nothing else uses this.
         unsafe { &mut (*self.0.data()).index }
+    }
+
+    /// Adds an entry to the index of a directory.
+    ///
+    /// # Safety
+    ///
+    /// `child` must stay valid until the entry is removed.
+    pub(crate) unsafe fn add_entry(&mut self, name: &[u8], child: &Node) -> Result {
+        // SAFETY: The caller promises this.
+        unsafe { self.index_mut().add(name, child.as_ptr()) }?;
+        self.invalidate_names();
+        Ok(())
+    }
+
+    /// Removes an entry from the index of a directory.
+    pub(crate) fn remove_entry(&mut self, name: &[u8], child: &Node) -> Result {
+        self.index_mut().remove(name, child)?;
+        self.invalidate_names();
+        Ok(())
+    }
+
+    fn invalidate_names(&mut self) {
+        // SAFETY: By the type invariant nothing else uses this.
+        unsafe { (*self.0.data()).names_hash_valid = false };
+    }
+
+    /// Returns the target of a link, or null if it was not needed yet.
+    pub(crate) fn link(&self) -> *const c_char {
+        // SAFETY: By the type invariant nothing else changes this.
+        unsafe { (*self.0.data()).link }
+    }
+
+    /// Sets the target of a link that does not have one. It must end with a zero.
+    pub(crate) fn set_link(&mut self, link: KVec<u8>) {
+        self.set_size(link.len() as i64 - 1);
+        // SAFETY: By the type invariant nothing else uses this. `free()` frees it.
+        unsafe { (*self.0.data()).link = link.into_raw_parts().0.cast() };
+        self.set_loaded(true);
+    }
+
+    /// Frees what a directory or link has. Nothing may use it after this.
+    pub(crate) fn free(&mut self) {
+        *self.index_mut() = Index::new();
+        // SAFETY: By the type invariant nothing else uses the target, which was allocated with
+        // `kmalloc()`.
+        unsafe {
+            bindings::kfree((*self.0.data()).link.cast());
+            (*self.0.data()).link = core::ptr::null_mut();
+        }
     }
 
     /// Returns the hash of the names of the entries.

@@ -16,13 +16,10 @@ struct cas_hash {
 	u8 bytes[CASFS_HASH_LEN];
 };
 
-extern const struct cas_hash cas_zero_hash;
 
-extern const struct cas_hash cas_empty_file_hash;
 
 extern const struct cas_hash cas_empty_dir_hash;
 
-extern const int cas_empty_dir_content_len;
 
 static inline int cas_hash_cmp(const struct cas_hash *h1,
 			       const struct cas_hash *h2)
@@ -33,6 +30,5 @@ static inline int cas_hash_cmp(const struct cas_hash *h1,
 extern int cas_hash_from_hex(const char *hex, int len, struct cas_hash *h);
 
 
-extern void cas_hash_blob(const void *buf, ssize_t len, struct cas_hash *h);
 
 #endif // _CASFS_HASH_H_

@@ -10,8 +10,7 @@ use crate::{
         Locked,
         Node, //
     },
-    object::ObjectType,
-    store::to_errno, //
+    object::ObjectType, //
 };
 use core::cmp::Ordering;
 use kernel::{
@@ -97,6 +96,10 @@ pub(crate) struct Index(RBTree<Name, Child>);
 const _: () = assert!(size_of::<Index>() == size_of::<kernel::bindings::rb_root>());
 
 impl Index {
+    pub(crate) fn new() -> Self {
+        Self(RBTree::new())
+    }
+
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&Name, &Child)> {
         self.0.iter()
     }
@@ -108,11 +111,15 @@ impl Index {
     /// # Safety
     ///
     /// `node` must be valid until the entry is removed.
-    unsafe fn add(&mut self, name: &[u8], node: *mut Node) -> Result {
+    pub(crate) unsafe fn add(&mut self, name: &[u8], node: *mut Node) -> Result {
         // SAFETY: The caller promises that `node` is valid.
-        let name = Name::new(name, unsafe { (*node).kind() })?;
-        if self.0.get(&name).is_some() {
-            return Err(ESTALE);
+        let mut name = Name::new(name, unsafe { (*node).kind() })?;
+        // A file and a directory with the same name are in different places.
+        for _ in 0..2 {
+            if self.0.get(&name).is_some() {
+                return Err(ESTALE);
+            }
+            name.is_dir = !name.is_dir;
         }
         // INVARIANT: The caller promises that `node` is valid.
         let child = Child {
@@ -123,7 +130,7 @@ impl Index {
         Ok(())
     }
 
-    fn remove(&mut self, name: &[u8], node: &Node) -> Result {
+    pub(crate) fn remove(&mut self, name: &[u8], node: &Node) -> Result {
         let name = Name::new(name, node.kind())?;
         let child = self.0.remove(&name).ok_or(ESTALE)?;
         if child.node != node.as_ptr() {
@@ -143,52 +150,7 @@ impl Index {
     }
 }
 
-// The rest is what the C code uses; `dir_index.h` declares it.
-
-/// # Safety
-///
-/// The caller must hold the lock of `dir`, or be the only one that knows of it. `name` must be
-/// valid for reads of `len` bytes. `node` must be valid until the entry is removed.
-#[no_mangle]
-unsafe extern "C" fn cas_dir_index_add(
-    dir: *mut Node,
-    name: *const u8,
-    len: c_int,
-    node: *mut Node,
-) -> c_int {
-    // SAFETY: The caller promises this.
-    unsafe {
-        let name = core::slice::from_raw_parts(name, len as usize);
-        to_errno(Locked::borrow(&*dir).index_mut().add(name, node))
-    }
-}
-
-/// # Safety
-///
-/// The caller must hold the lock of `dir`. `name` must be valid for reads of `len` bytes, and
-/// `node` must be valid.
-#[no_mangle]
-unsafe extern "C" fn cas_dir_index_remove(
-    dir: *mut Node,
-    name: *const u8,
-    len: c_int,
-    node: *mut Node,
-) -> c_int {
-    // SAFETY: The caller promises this.
-    unsafe {
-        let name = core::slice::from_raw_parts(name, len as usize);
-        to_errno(Locked::borrow(&*dir).index_mut().remove(name, &*node))
-    }
-}
-
-/// # Safety
-///
-/// Nothing else must use `dir` anymore.
-#[no_mangle]
-unsafe extern "C" fn cas_dir_index_free(dir: *mut Node) {
-    // SAFETY: The caller promises this.
-    unsafe { Locked::borrow(&*dir).index_mut().0 = RBTree::new() };
-}
+// The rest is what the C code uses; `node.h` declares it.
 
 /// # Safety
 ///

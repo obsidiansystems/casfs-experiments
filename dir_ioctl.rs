@@ -7,7 +7,7 @@
 //! `api/ioctl/dirscan.go` has the same structs.
 
 use crate::{
-    ffi,
+    dir,
     node::{
         Locked,
         Node, //
@@ -182,9 +182,9 @@ unsafe fn read_dir_entries(file: *mut bindings::file, arg: usize) -> Result {
     )
     .writer();
 
-    let dir = node.lock();
-    // SAFETY: The directory is locked.
-    to_result(unsafe { ffi::cas_dir_ensure_loaded(bindings::file_dentry(file)) })?;
+    let mut dir = node.lock();
+    // SAFETY: This is the dentry of the directory.
+    unsafe { dir::load(&mut dir, bindings::file_dentry(file)) }?;
 
     let mut entry = KVec::new();
     let mut index = 0;
@@ -213,8 +213,11 @@ unsafe fn read_dir_entries(file: *mut bindings::file, arg: usize) -> Result {
 /// # Safety
 ///
 /// `file` must be an open directory of this file system.
-#[no_mangle]
-unsafe extern "C" fn cas_dir_ioctl(file: *mut bindings::file, cmd: c_uint, arg: c_ulong) -> c_long {
+pub(crate) unsafe extern "C" fn ioctl(
+    file: *mut bindings::file,
+    cmd: c_uint,
+    arg: c_ulong,
+) -> c_long {
     if cmd != READ_DIR_ENTRIES {
         return ENOTTY.to_errno() as c_long;
     }

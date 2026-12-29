@@ -83,6 +83,29 @@ const struct xattr_handler *cas_xattr_handlers[] = { &cas_xattr_casfs_handler,
 						     &cas_xattr_user_handler,
 						     NULL };
 
+struct inode *cas_new_inode_locked(struct super_block *sb)
+{
+	struct inode *inode;
+	struct cas_fs *fs = SB_TO_FS(sb);
+	struct timespec64 ts;
+
+	inode = iget_locked(sb, get_next_casfs_ino(fs));
+	if (unlikely(!inode))
+		return NULL;
+
+	pr_debug("got an inode with %llu\n", (unsigned long long)inode->i_ino);
+	WARN_ON(!(inode_state_read_once(inode) & I_NEW));
+
+	ts = inode_set_ctime_current(inode);
+	inode_set_mtime_to_ts(inode, ts);
+	inode_set_atime_to_ts(inode, ts);
+	inode->i_uid = d_inode(cas_cache_root(fs->cache)->dentry)->i_uid;
+	inode->i_gid = d_inode(cas_cache_root(fs->cache)->dentry)->i_gid;
+	inode->i_link = NULL;
+
+	return inode;
+}
+
 static void cas_kill_super(struct super_block *sb)
 {
 	ktime_t end, start = ktime_get();
@@ -527,8 +550,3 @@ struct super_operations cas_super_ops = { .alloc_inode = cas_alloc_inode,
 					  .put_super = cas_put_super,
 					  .show_options = cas_show_options,
 					  .statfs = cas_statfs };
-
-void cas_fs_root_dir_change(struct cas_fs *fs, const struct cas_hash *hash)
-{
-	pr_debug("root has a new hash %20phN\n", hash);
-}

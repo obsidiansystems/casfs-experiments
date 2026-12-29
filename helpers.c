@@ -48,6 +48,24 @@ bool casfs_helper_ready(struct cas_fs *fs)
 	return fs->ready;
 }
 
+/* Tells lockdep the locks of directories from those of files. */
+static struct lock_class_key cas_dir_lock_key;
+
+void casfs_helper_init_locks(struct cas_node *node, bool is_dir)
+{
+	spin_lock_init(&node->hash_lock);
+	mutex_init(&node->lock);
+	if (is_dir)
+		lockdep_set_class(&node->lock, &cas_dir_lock_key);
+}
+
+void casfs_helper_lock_second(struct cas_node *node)
+{
+	mutex_lock_nested(&node->lock, SINGLE_DEPTH_NESTING);
+}
+
+const unsigned int casfs_helper_lookup_rcu = LOOKUP_RCU;
+
 void casfs_helper_touch(struct inode *inode)
 {
 	cas_touch_mtime_ctime(inode);

@@ -17,7 +17,6 @@
 #include <linux/atomic.h>
 #include <linux/types.h>
 #include <linux/ioctl.h>
-#include "dir_index.h"
 #include "fs.h"
 #include "hash.h"
 #include "cas_ctrl.h"
@@ -155,8 +154,6 @@ struct cas_node {
 	char *link_i;
 };
 
-extern const struct inode_operations cas_dir_inode_operations;
-extern const struct inode_operations cas_file_inode_operations;
 extern const struct file_operations cas_file_operations;
 
 static inline struct cas_node *INODE_TO_CAS(struct inode *inode)
@@ -179,14 +176,6 @@ static inline void cas_unlock_node(struct inode *inode)
 	mutex_unlock(&INODE_TO_CAS(inode)->lock);
 }
 
-static inline void cas_set_node_hash(struct cas_node *node,
-				     const struct cas_hash *hash, loff_t size)
-{
-	spin_lock(&node->hash_lock);
-	node->hash = *hash;
-	i_size_write(CAS_TO_INODE(node), size); /* Do we need lock? */
-	spin_unlock(&node->hash_lock);
-}
 
 static inline void cas_get_node_hash(struct cas_node *node,
 				     struct cas_hash *hash, loff_t *size)
@@ -196,25 +185,7 @@ static inline void cas_get_node_hash(struct cas_node *node,
 	*size = i_size_read(&node->inode);
 	spin_unlock(&node->hash_lock);
 }
-static inline void cas_set_node_commit_hash(struct cas_node *node,
-					    const struct cas_hash *hash)
-{
-	spin_lock(&node->hash_lock);
-	node->commit_hash = *hash;
-	spin_unlock(&node->hash_lock);
-}
 
-static inline bool cas_empty_or_not_loaded(struct dentry *dentry)
-{
-	return simple_empty(dentry);
-}
-
-extern struct inode *cas_new_inode_locked(struct super_block *sb);
-
-extern struct inode *cas_new_node(struct super_block *sb,
-				  enum cas_object_type type,
-				  const struct cas_hash *hash, uint64_t size,
-				  umode_t mode);
 
 static inline void cas_touch_mtime_ctime_ts(struct inode *inode,
 					    struct timespec64 ts)
@@ -233,17 +204,27 @@ static inline bool cas_node_is_dirty(struct cas_node *node)
 {
 	return atomic_read(&node->dirtiness) != 0;
 }
-/* file.rs */
+
+/* node.rs */
 int cas_node_check_layout(void);
-extern const struct file_operations cas_file_operations;
-void cas_free_file(struct cas_node *node);
-int cas_file_snapshot(struct cas_node *node);
+
+/* index.rs; the caller holds the lock of the directory. */
+void cas_dir_names_hash(struct cas_node *dir, struct cas_hash *hash);
+
+/* inode.rs; new inodes get the mode that is usual for the type if it is 0. */
+struct inode *cas_new_node(struct super_block *sb, enum cas_object_type type,
+			   const struct cas_hash *hash, uint64_t size,
+			   umode_t mode);
+void cas_destroy_inode(struct inode *inode);
+int cas_getattr(const struct mnt_idmap *idmap, const struct path *path,
+		struct kstat *stat, u32 request_mask, unsigned int flags);
+
+/* file.rs */
 void cas_file_scratch_setup_external(struct cas_node *node,
 				     const struct path *path, loff_t size);
 /* The caller holds the lock of the node. */
 bool cas_file_has_content(const struct cas_node *node);
 int cas_file_content_path(struct cas_node *node, struct path *path);
-
 int cas_open(struct inode *inode, struct file *file);
 int cas_release(struct inode *inode, struct file *file);
 loff_t cas_llseek(struct file *file, loff_t offset, int whence);
@@ -259,45 +240,30 @@ ssize_t cas_splice_read(struct file *in, loff_t *ppos,
 			unsigned int flags);
 ssize_t cas_splice_write(struct pipe_inode_info *pipe, struct file *out,
 			 loff_t *ppos, size_t len, unsigned int flags);
-/* dir.c */
-extern const struct file_operations cas_dir_operations;
-extern int cas_dir_ensure_loaded(struct dentry *dentry);
+
+/* dir.rs */
+extern const struct dentry_operations casfs_dentry_operations;
+struct dentry *cas_lookup(struct inode *dir, struct dentry *dentry,
+			  unsigned int flags);
+struct dentry *cas_mkdir(const struct mnt_idmap *idmap, struct inode *dir,
+			 struct dentry *dentry, umode_t mode);
 struct dentry *cas_mkdir_internal(struct inode *dir, struct dentry *dentry,
 				  enum cas_object_type type, umode_t mode);
-extern void cas_free_dir(struct cas_node *node);
-extern void cas_make_dirty(struct dentry *dentry);
-extern void cas_dir_changed(struct dentry *dentry);
-extern int cas_force_dir_hash(struct dentry *dentry,
-			      const struct cas_hash *hash);
-extern int cas_dir_set_deeptree(struct dentry *dentry,
-				const struct cas_hash *hash);
-extern int cas_dir_snapshot(struct dentry *dentry);
-
-extern struct dentry *cas_lookup(struct inode *dir, struct dentry *dentry,
-				 unsigned int flags);
-extern struct dentry *cas_mkdir(const struct mnt_idmap *mnt_userns,
-				struct inode *dir, struct dentry *dentry,
-				umode_t mode);
-extern int cas_symlink(const struct mnt_idmap *mnt_userns, struct inode *dir,
-		       struct dentry *dentry, const char *link);
-extern int cas_unlink(struct inode *dir, struct dentry *dentry);
-extern int cas_rmdir(struct inode *dir, struct dentry *dentry);
-extern int cas_rename(const struct mnt_idmap *mnt_userns, struct inode *old_dir,
-		      struct dentry *old, struct inode *new_dir,
-		      struct dentry *new, unsigned int flags);
-extern int cas_link(struct dentry *source, struct inode *dir,
-		    struct dentry *dentry);
-extern int cas_create(const struct mnt_idmap *mnt_userns, struct inode *dir,
-		      struct dentry *dentry, umode_t mode);
-extern int cas_mknod(const struct mnt_idmap *mnt_userns, struct inode *dir,
-		     struct dentry *dentry, umode_t mode, dev_t rdev);
-extern int cas_dir_add_child(struct inode *dir, struct dentry *dentry,
-			     struct inode *new_inode);
-
-extern long cas_dir_ioctl(struct file *file, unsigned int cmd,
-			  unsigned long arg);
-
-extern const struct dentry_operations casfs_dentry_operations;
+int cas_create(const struct mnt_idmap *idmap, struct inode *dir,
+	       struct dentry *dentry, umode_t mode);
+int cas_mknod(const struct mnt_idmap *idmap, struct inode *dir,
+	      struct dentry *dentry, umode_t mode, dev_t rdev);
+int cas_symlink(const struct mnt_idmap *idmap, struct inode *dir,
+		struct dentry *dentry, const char *link);
+int cas_link(struct dentry *source, struct inode *dir, struct dentry *dentry);
+int cas_unlink(struct inode *dir, struct dentry *dentry);
+int cas_rmdir(struct inode *dir, struct dentry *dentry);
+int cas_rename(const struct mnt_idmap *idmap, struct inode *old_dir,
+	       struct dentry *old, struct inode *new_dir, struct dentry *new,
+	       unsigned int flags);
+/* The caller holds the lock of the directory. */
+int cas_dir_add_child(struct inode *dir, struct dentry *dentry,
+		      struct inode *inode);
 
 /* xattr.rs */
 int cas_xattr_get(const struct xattr_handler *handler, struct dentry *dentry,
@@ -308,15 +274,7 @@ int cas_xattr_set(const struct xattr_handler *handler,
 		  struct inode *inode, const char *name, const void *buffer,
 		  size_t size, int flags);
 
-/* node.c */
-extern void cas_destroy_inode(struct inode *inode);
-int cas_setattr(const struct mnt_idmap *mnt_userns, struct dentry *dentry,
-		struct iattr *attr);
-int cas_getattr(const struct mnt_idmap *mnt_userns, const struct path *path,
-		struct kstat *stat, u32 request_mask, unsigned int flags);
-extern int cas_snapshot_node(struct cas_node *node, struct cas_hash *hash,
-			     uint64_t *size);
-extern int cas_load_symlink(struct inode *inode);
-extern int cas_load_node(struct dentry *dentry, struct inode *inode);
+/* fs.c */
+struct inode *cas_new_inode_locked(struct super_block *sb);
 
 #endif /*_NODE_H_*/

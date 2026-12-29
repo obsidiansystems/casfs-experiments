@@ -7,8 +7,6 @@
 use crate::{
     cache::Cache,
     ffi::{
-        self,
-        Fs,
         RequestType,
         Sysfs, //
     },
@@ -101,6 +99,19 @@ impl Provider {
 
     pub(crate) fn blob(&self, hash: &Hash) -> Result<Path> {
         self.get(message::FETCH_BLOB, hash, |cache| cache.blobs().path(hash))
+    }
+
+    pub(crate) fn blob_bytes(&self, hash: &Hash) -> Result<KVec<u8>> {
+        self.blob(hash)
+            .and_then(|path| path.open()?.read_all())
+            .map_err(hide_details)
+    }
+
+    /// Stores a blob, and tells the daemon about it.
+    pub(crate) fn put_blob(&self, hash: &Hash, data: &[u8]) -> Result {
+        self.cache().blobs().put_bytes(hash, data)?;
+        self.report_new(hash, RequestType::BLOB);
+        Ok(())
     }
 
     /// Returns the path of a commit or tree.
@@ -237,32 +248,6 @@ unsafe extern "C" fn cas_provider_check(provider: *const Provider) -> c_int {
     to_errno(unsafe { (*provider).status() })
 }
 
-/// Stores the content of a file, and tells the daemon about it.
-///
-/// # Safety
-///
-/// `fs` and `hash` must be valid, and `buf` must be valid for reads of `len` bytes.
-#[no_mangle]
-unsafe extern "C" fn cas_fs_new_blob(
-    fs: *mut Fs,
-    hash: *const Hash,
-    buf: *const u8,
-    len: usize,
-) -> c_int {
-    // SAFETY: The caller promises this.
-    unsafe {
-        let provider = &*ffi::casfs_helper_provider(fs);
-        let stored = provider
-            .cache()
-            .blobs()
-            .put_bytes(&*hash, core::slice::from_raw_parts(buf, len));
-        if stored.is_ok() {
-            provider.report_new(&*hash, RequestType::BLOB);
-        }
-        to_errno(stored)
-    }
-}
-
 /// # Safety
 ///
 /// `provider` and `hash` must be valid, and `path` must be valid for writes.
@@ -274,33 +259,6 @@ unsafe extern "C" fn cas_provider_get_blob_path(
 ) -> c_int {
     // SAFETY: The caller promises this.
     unsafe { write_path((*provider).blob(&*hash), path) }
-}
-
-/// # Safety
-///
-/// `provider` and `hash` must be valid, and `buf` and `size` must be valid for writes. The caller
-/// has to free the buffer with `kfree()`.
-#[no_mangle]
-unsafe extern "C" fn cas_provider_get_blob_bytes(
-    provider: *const Provider,
-    hash: *const Hash,
-    buf: *mut *mut u8,
-    size: *mut isize,
-) -> c_int {
-    // SAFETY: The caller promises that these are valid.
-    let data = unsafe { (*provider).blob(&*hash) }
-        .and_then(|path| path.open())
-        .and_then(|file| file.read_all())
-        .map_err(hide_details);
-    to_errno(data.map(|data| {
-        let (ptr, len, _) = data.into_raw_parts();
-        // SAFETY: The caller promises that these are valid for writes.
-        unsafe {
-            // There is no memory to free for an empty vector.
-            buf.write(if len == 0 { core::ptr::null_mut() } else { ptr });
-            size.write(len as isize);
-        }
-    }))
 }
 
 /// # Safety

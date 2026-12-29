@@ -254,7 +254,6 @@ impl<'a> Writer<'a> {
         Ok(Finished {
             scratch: self.scratch,
             hash: Hash::from_digest(self.sha1.finish()),
-            len: self.len,
         })
     }
 }
@@ -264,8 +263,6 @@ pub(crate) struct Finished<'a> {
     scratch: Scratch<'a>,
     /// The hash of the object, before compression.
     pub(crate) hash: Hash,
-    /// The size of the object, before compression.
-    pub(crate) len: u64,
 }
 
 impl Finished<'_> {

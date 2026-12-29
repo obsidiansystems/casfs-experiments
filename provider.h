@@ -42,10 +42,6 @@ int cas_provider_check(const struct cas_provider *provider);
 
 int cas_provider_get_blob_path(const struct cas_provider *provider,
 			       const struct cas_hash *hash, struct path *path);
-/* The buffer has to be freed with kfree(). */
-int cas_provider_get_blob_bytes(const struct cas_provider *provider,
-				const struct cas_hash *hash, void **read_buf,
-				ssize_t *file_size);
 /* This does not get the object. */
 int cas_provider_query_stat(const struct cas_provider *provider,
 			    const struct cas_hash *hash,

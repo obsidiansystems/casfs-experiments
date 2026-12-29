@@ -89,7 +89,5 @@ extern void cas_put_super(struct super_block *sb);
 extern int cas_fs_new_blob(struct cas_fs *fs, const struct cas_hash *hash,
 			   const void *buf, size_t len);
 
-extern void cas_fs_root_dir_change(struct cas_fs *fs,
-				   const struct cas_hash *hash);
 
 #endif /*_FS_H_*/

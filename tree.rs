@@ -7,17 +7,12 @@
 //! Next to a tree, the store has a file with the sizes of its entries, which Git does not record.
 
 use crate::{
-    ffi::{
-        self,
-        Fs,
-        RequestType, //
-    },
+    ffi::RequestType,
+    file,
     hash::Hash,
-    node::{
-        Locked,
-        Node, //
-    },
+    node::Locked,
     object::ObjectType,
+    provider::Provider,
     store::Store,
     stream::{
         parse,
@@ -25,37 +20,29 @@ use crate::{
         Writer, //
     }, //
 };
-use core::{
-    fmt::Write,
-    mem::MaybeUninit, //
-};
+use core::fmt::Write;
 use kernel::{
-    bindings,
-    error::to_result,
     prelude::*,
     str::Formatter, //
 };
 
-/// `struct cas_dir_entry`
-#[repr(C)]
-struct DirEntry {
-    name: [u8; bindings::NAME_MAX as usize + 1],
-    kind: ObjectType,
-    hash: Hash,
-    size: i64,
+/// An entry of a tree.
+pub(crate) struct Entry<'a> {
+    pub(crate) name: &'a [u8],
+    pub(crate) kind: ObjectType,
+    pub(crate) hash: Hash,
+    pub(crate) size: i64,
 }
 
-/// `struct cas_tree`, a tree that is being read.
-struct Tree {
+/// A tree that is being read.
+pub(crate) struct Tree {
     git: Reader,
     sizes: Reader,
     len: u64,
 }
 
 impl Tree {
-    fn open(fs: &Fs, hash: &Hash) -> Result<Self> {
-        // SAFETY: `fs` is valid.
-        let provider = unsafe { &*ffi::casfs_helper_provider(core::ptr::from_ref(fs).cast_mut()) };
+    pub(crate) fn open(provider: &Provider, hash: &Hash) -> Result<Self> {
         let (path, sizes_path) = provider.tree(hash)?;
 
         let mut git = Reader::open(&path, true)?;
@@ -64,21 +51,30 @@ impl Tree {
         Ok(Self { git, sizes, len })
     }
 
-    fn entry_count(&self) -> usize {
+    pub(crate) fn len(&self) -> u64 {
+        self.len
+    }
+
+    pub(crate) fn entry_count(&self) -> usize {
         self.sizes.file_size() as usize / size_of::<u64>()
     }
 
-    fn next_entry(&mut self, entry: &mut DirEntry) -> Result {
+    /// Reads the next entry. Its name has to fit in `name` with a zero after it.
+    pub(crate) fn next_entry<'a>(&mut self, name: &'a mut [u8]) -> Result<Entry<'a>> {
         let mut mode = [0; 8];
         let mode = parse(self.git.read_until(b' ', &mut mode)?, 8)?;
-        entry.kind = ObjectType::from_mode(mode)?;
-        self.git.read_until(b'\0', &mut entry.name)?;
-        entry.hash = Hash::read(&mut self.git)?;
+        let kind = ObjectType::from_mode(mode)?;
+        let name = self.git.read_until(b'\0', name)?;
+        let hash = Hash::read(&mut self.git)?;
 
         let mut size = [0; size_of::<u64>()];
         self.sizes.read_exact(&mut size)?;
-        entry.size = i64::from_le_bytes(size);
-        Ok(())
+        Ok(Entry {
+            name,
+            kind,
+            hash,
+            size: i64::from_le_bytes(size),
+        })
     }
 }
 
@@ -90,22 +86,15 @@ fn format<'a>(buf: &'a mut [u8], args: kernel::fmt::Arguments<'_>) -> Result<&'a
     Ok(&buf[..len])
 }
 
-/// Stores the tree of the directory `dir`, unless its hash is `old_hash`. Returns the hash and
-/// the size of a tree that was stored.
-///
-/// # Safety
-///
-/// `dir` must be a directory of `fs`, and the caller must have locked it.
-unsafe fn store(fs: &Fs, dir: &Node, old_hash: &Hash) -> Result<Option<(Hash, u64)>> {
-    let fs = core::ptr::from_ref(fs).cast_mut();
-    // SAFETY: `fs` is valid, and so is its store for as long.
-    let store = unsafe { &*ffi::casfs_helper_object_store(fs) };
+/// Stores the tree of the directory `dir`, unless its hash is `old_hash`. Returns the hash of a
+/// tree that was stored.
+pub(crate) fn store(dir: &mut Locked<'_>, old_hash: &Hash) -> Result<Option<Hash>> {
+    let node = dir.node();
+    let store = node.provider().cache().objects();
     let mut buf = [0; 32];
 
     // The size comes first in a tree, so find it out before writing anything.
     let mut size = 0;
-    // SAFETY: The caller promises that `dir` is locked.
-    let mut dir = unsafe { Locked::borrow(dir) };
     for (name, child) in dir.index_mut().iter_mut() {
         // This can change at any time, but the tree has to agree with the size.
         child.in_tree = !child.node().is_excluded();
@@ -128,17 +117,18 @@ unsafe fn store(fs: &Fs, dir: &Node, old_hash: &Hash) -> Result<Option<(Hash, u6
         git.write(name.as_bytes())?;
         git.write(b"\0")?;
 
-        let mut hash = Hash::ZERO;
-        let mut size = 0;
-        // SAFETY: The arguments are valid.
-        to_result(unsafe { ffi::cas_snapshot_node(child.node().as_ptr(), &mut hash, &mut size) })?;
+        let child = child.node();
+        if child.kind().is_file() && child.is_loaded() {
+            file::snapshot(child)?;
+        }
+        let (hash, _, size) = child.hashes();
         git.write(hash.as_bytes())?;
         sizes.write(&size.to_le_bytes())?;
     }
 
     let git = git.finish()?;
     let sizes = sizes.finish()?;
-    let (hash, len) = (git.hash, git.len);
+    let hash = git.hash;
     if hash == *old_hash {
         return Ok(None);
     }
@@ -147,9 +137,8 @@ unsafe fn store(fs: &Fs, dir: &Node, old_hash: &Hash) -> Result<Option<(Hash, u6
     sizes.commit_sizes_of(&hash)?;
     git.commit()?;
 
-    // SAFETY: The arguments are valid.
-    unsafe { (*ffi::casfs_helper_provider(fs)).report_new(&hash, RequestType::OBJECT) };
-    Ok(Some((hash, len)))
+    node.provider().report_new(&hash, RequestType::OBJECT);
+    Ok(Some(hash))
 }
 
 /// Stores the tree without entries.
@@ -161,95 +150,4 @@ pub(crate) fn store_empty(store: &Store) -> Result {
         .finish()?
         .commit_sizes_of(&git.hash)?;
     git.commit()
-}
-
-// The rest is what the C code uses; `tree.h` declares it.
-
-/// # Safety
-///
-/// `fs` and `hash` must be valid.
-#[no_mangle]
-unsafe extern "C" fn cas_tree_open(fs: *mut Fs, hash: *const Hash) -> *mut Tree {
-    // SAFETY: The caller promises that the pointers are valid.
-    let tree = unsafe { Tree::open(&*fs, &*hash) };
-    match tree.and_then(|tree| Ok(KBox::new(tree, GFP_KERNEL)?)) {
-        Ok(tree) => KBox::into_raw(tree),
-        Err(e) => e.to_ptr(),
-    }
-}
-
-/// # Safety
-///
-/// `tree` must come from `cas_tree_open()`, and must not be used after this.
-#[no_mangle]
-unsafe extern "C" fn cas_tree_destroy(tree: *mut Tree) {
-    // SAFETY: The caller promises that `tree` comes from `KBox::into_raw()`.
-    drop(unsafe { KBox::from_raw(tree) });
-}
-
-/// # Safety
-///
-/// `tree` must come from `cas_tree_open()`.
-#[no_mangle]
-unsafe extern "C" fn cas_tree_len(tree: *const Tree) -> u64 {
-    // SAFETY: The caller promises that `tree` is valid.
-    unsafe { (*tree).len }
-}
-
-/// # Safety
-///
-/// `tree` must come from `cas_tree_open()`.
-#[no_mangle]
-unsafe extern "C" fn cas_tree_entry_count(tree: *const Tree) -> usize {
-    // SAFETY: The caller promises that `tree` is valid.
-    unsafe { (*tree).entry_count() }
-}
-
-/// # Safety
-///
-/// `tree` must come from `cas_tree_open()`, and nothing else may use it at the same time.
-/// `entry` must be valid for writes.
-#[no_mangle]
-unsafe extern "C" fn cas_tree_next_entry(
-    tree: *mut Tree,
-    entry: *mut MaybeUninit<DirEntry>,
-) -> c_int {
-    // SAFETY: The caller promises that `entry` is valid for writes, and zero is valid for every
-    // field.
-    let entry = unsafe {
-        entry.write_bytes(0, 1);
-        (*entry).assume_init_mut()
-    };
-    // SAFETY: The caller promises that `tree` is valid.
-    match unsafe { (*tree).next_entry(entry) } {
-        Ok(()) => 0,
-        Err(e) => e.to_errno(),
-    }
-}
-
-/// # Safety
-///
-/// `dir` must be a directory of `fs`, and the caller must have locked it. `old_hash` must be
-/// valid, and `hash` and `len` must be valid for writes.
-#[no_mangle]
-unsafe extern "C" fn cas_tree_store(
-    fs: *mut Fs,
-    dir: *mut Node,
-    old_hash: *const Hash,
-    hash: *mut Hash,
-    len: *mut u64,
-) -> c_int {
-    // SAFETY: The caller promises all of this.
-    match unsafe { store(&*fs, &*dir, &*old_hash) } {
-        Ok(None) => 0,
-        Ok(Some((new_hash, new_len))) => {
-            // SAFETY: The caller promises that these are valid for writes.
-            unsafe {
-                hash.write(new_hash);
-                len.write(new_len);
-            }
-            1
-        }
-        Err(e) => e.to_errno(),
-    }
 }

@@ -9,11 +9,13 @@
 //! directory first. It becomes an object when somebody asks for the hash.
 
 use crate::{
+    dir,
     ffi::{
         self,
         RequestType, //
     },
     hash::Hash,
+    inode,
     node::{
         Backend,
         Locked,
@@ -220,13 +222,13 @@ unsafe fn to_write(file: *mut bindings::file) -> Result<RealFile> {
 }
 
 /// Holds the inode lock, for reading or writing.
-struct InodeLock {
+pub(crate) struct InodeLock {
     inode: *mut bindings::inode,
     shared: bool,
 }
 
 impl InodeLock {
-    fn shared(node: &Node) -> Self {
+    pub(crate) fn shared(node: &Node) -> Self {
         // SAFETY: The inode is valid.
         unsafe { bindings::inode_lock_shared(node.inode()) };
         Self {
@@ -325,8 +327,8 @@ unsafe extern "C" fn cas_release(inode: *mut bindings::inode, file: *mut binding
             drop(KBox::from_raw(open.cast::<OpenFile>()));
         }
         let node = Node::from_inode(inode);
-        if !node.is_excluded() && node.is_dirty() {
-            ffi::cas_dir_changed((*bindings::file_dentry(file)).d_parent);
+        if node.is_dirty() {
+            dir::file_changed(node);
         }
     }
     0
@@ -669,8 +671,8 @@ unsafe extern "C" fn cas_setattr(
                 let _node = node.lock();
                 ffi::cas_tap_attr_change(dentry);
             }
-            if changed && !node.is_excluded() {
-                ffi::cas_dir_changed((*dentry).d_parent);
+            if changed {
+                dir::file_changed(node);
             }
             Ok(())
         }
@@ -696,13 +698,22 @@ fn set_file_size(node: &Node, size: i64) -> Result {
 
 /// The VFS and other C code only read these.
 #[repr(transparent)]
-struct Operations<T>(T);
+pub(crate) struct Operations<T>(T);
 
 // SAFETY: These are never changed.
 unsafe impl<T> Sync for Operations<T> {}
 
-#[no_mangle]
-static cas_file_operations: Operations<bindings::file_operations> =
+impl<T> Operations<T> {
+    pub(crate) const fn new(operations: T) -> Self {
+        Self(operations)
+    }
+
+    pub(crate) const fn as_ptr(&self) -> *const T {
+        &self.0
+    }
+}
+
+pub(crate) static FILE_OPERATIONS: Operations<bindings::file_operations> =
     Operations(bindings::file_operations {
         open: Some(cas_open),
         release: Some(cas_release),
@@ -720,11 +731,10 @@ static cas_file_operations: Operations<bindings::file_operations> =
         ..unsafe { core::mem::zeroed() }
     });
 
-#[no_mangle]
-static cas_file_inode_operations: Operations<bindings::inode_operations> =
+pub(crate) static INODE_OPERATIONS: Operations<bindings::inode_operations> =
     Operations(bindings::inode_operations {
         setattr: Some(cas_setattr),
-        getattr: Some(ffi::cas_getattr),
+        getattr: Some(inode::getattr),
         // SAFETY: Zero is valid for all of the members.
         ..unsafe { core::mem::zeroed() }
     });
@@ -770,8 +780,8 @@ unsafe fn replace_in_parent(
     // SAFETY: The caller promises that this is valid.
     unsafe {
         let node = Node::from_inode((*dentry).d_inode);
-        if replace(node, hash, ari, size)? && !node.is_excluded() {
-            ffi::cas_dir_changed((*dentry).d_parent);
+        if replace(node, hash, ari, size)? {
+            dir::file_changed(node);
         }
     }
     Ok(())
@@ -798,6 +808,12 @@ pub(crate) unsafe fn force_ari(dentry: *mut bindings::dentry, ari: &[u8], size: 
     }
     // SAFETY: The caller promises this.
     unsafe { replace_in_parent(dentry, None, Some(ari), size) }
+}
+
+/// Frees what a file has. Nothing may use it after this.
+pub(crate) fn free(node: &mut Locked<'_>) {
+    node.reset();
+    node.set_ari(None);
 }
 
 /// Makes the content an object, if it was changed.
@@ -850,26 +866,6 @@ pub(crate) fn snapshot(node: &Node) -> Result {
 }
 
 // The rest is what the C code uses; `node.h` declares it.
-
-/// # Safety
-///
-/// `node` must be a regular file that nothing else uses anymore.
-#[no_mangle]
-unsafe extern "C" fn cas_free_file(node: *mut Node) {
-    // SAFETY: The caller promises this.
-    let mut node = unsafe { (*node).lock() };
-    node.reset();
-    node.set_ari(None);
-}
-
-/// # Safety
-///
-/// `node` must be a regular file.
-#[no_mangle]
-unsafe extern "C" fn cas_file_snapshot(node: *mut Node) -> c_int {
-    // SAFETY: The caller promises this.
-    to_errno(snapshot(unsafe { &*node }))
-}
 
 /// Uses a file from the scratch directory as the content.
 ///

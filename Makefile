@@ -30,11 +30,9 @@ root_objs := \
 	casfs_main.o \
 	cas_ctrl.o \
 	cas_tap.o \
-	dir.o \
 	fs.o \
 	helpers.o \
 	kcasfs.o \
-	node.o \
 	signal.o \
 	sysfs.o
 

@@ -56,6 +56,9 @@ impl Hash {
     /// The hash of a blob without content.
     pub(crate) const EMPTY_FILE: Self = known(b"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
 
+    /// The hash of a tree without entries.
+    pub(crate) const EMPTY_DIR: Self = known(b"4b825dc642cb6eb9a060e54bf8d69288fbee4904");
+
     /// Parses a hash from exactly [`HEX_LEN`] hexadecimal digits.
     /// Parses `hex`, which has to be exactly as long as a hash.
     pub(crate) const fn from_hex(hex: &[u8]) -> Option<Self> {
@@ -84,7 +87,7 @@ impl Hash {
     }
 
     /// Hashes `data` as the content of a Git blob.
-    fn of_blob(data: &[u8]) -> Self {
+    pub(crate) fn of_blob(data: &[u8]) -> Self {
         let mut ctx = blob_hasher(data.len() as u64);
         ctx.update(data);
         Self {
@@ -156,16 +159,7 @@ const fn known(hex: &[u8]) -> Hash {
 // The rest is what the C code uses; `hash.h` declares it.
 
 #[no_mangle]
-static cas_zero_hash: Hash = Hash::ZERO;
-
-#[no_mangle]
-static cas_empty_file_hash: Hash = Hash::EMPTY_FILE;
-
-#[no_mangle]
-static cas_empty_dir_hash: Hash = known(b"4b825dc642cb6eb9a060e54bf8d69288fbee4904");
-
-#[no_mangle]
-static cas_empty_dir_content_len: c_int = b"tree 0\0".len() as c_int;
+static cas_empty_dir_hash: Hash = Hash::EMPTY_DIR;
 
 /// # Safety
 ///
@@ -183,15 +177,4 @@ unsafe extern "C" fn cas_hash_from_hex(hex: *const u8, len: c_int, h: *mut Hash)
     // SAFETY: The caller promises that `h` is valid for writes.
     unsafe { h.write(hash) };
     0
-}
-
-/// # Safety
-///
-/// `buf` must be valid for reads of `len` bytes, and `h` must be valid for writes.
-#[no_mangle]
-unsafe extern "C" fn cas_hash_blob(buf: *const u8, len: usize, h: *mut Hash) {
-    // SAFETY: The caller promises that `buf` is valid for reads of `len` bytes.
-    let data = unsafe { core::slice::from_raw_parts(buf, len) };
-    // SAFETY: The caller promises that `h` is valid for writes.
-    unsafe { h.write(Hash::of_blob(data)) };
 }

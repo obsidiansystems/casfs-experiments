@@ -5,6 +5,7 @@
 //! Extended attributes, which are how user space gets and sets hashes.
 
 use crate::{
+    dir,
     ffi,
     file,
     hash::Hash,
@@ -112,7 +113,7 @@ impl Target<'_> {
     fn snapshot(&self) -> Result {
         if self.node.kind().is_dir() {
             // SAFETY: The dentry is that of a directory.
-            to_result(unsafe { ffi::cas_dir_snapshot(self.dentry) })?;
+            unsafe { dir::snapshot(self.dentry) }?;
         }
         self.snapshot_file()
     }
@@ -187,7 +188,10 @@ impl Target<'_> {
                 Value::text(fmt!("{hash}:{size}:{}", node.mode()))
             }
             b"dir_list_hash" if kind == ObjectType::DIR || kind == ObjectType::COMMIT => {
-                Value::text(fmt!("{}", node.lock().names_hash()))
+                let mut dir = node.lock();
+                // SAFETY: This is the dentry of the directory.
+                unsafe { dir::load(&mut dir, self.dentry) }?;
+                Value::text(fmt!("{}", dir.names_hash()))
             }
             b"loaded" => Value::flag(node.is_loaded()),
             b"debug" => Value::flag(node.is_debug()),
@@ -201,7 +205,7 @@ impl Target<'_> {
         let kind = self.node.kind();
         if kind == ObjectType::DIR {
             // SAFETY: The dentry is that of a directory.
-            to_result(unsafe { ffi::cas_force_dir_hash(self.dentry, hash) })
+            unsafe { dir::force_hash(self.dentry, hash) }
         } else if kind.is_file() {
             let size = self.node.provider().blob(hash)?.size() as i64;
             // SAFETY: The dentry is that of a file.
@@ -214,8 +218,8 @@ impl Target<'_> {
     fn set_deep_tree(&self, hash: &Hash) -> Result {
         // SAFETY: The dentry is that of a directory. Some of it may have changed even if this fails.
         unsafe {
-            let result = to_result(ffi::cas_dir_set_deeptree(self.dentry, hash));
-            ffi::cas_dir_changed(self.dentry);
+            let result = dir::set_deep_tree(self.dentry, hash);
+            dir::changed(self.dentry);
             result
         }
     }
@@ -229,7 +233,7 @@ impl Target<'_> {
         unsafe {
             let parent = (*self.dentry).d_parent;
             if parent != self.dentry {
-                ffi::cas_dir_changed(parent);
+                dir::changed(parent);
             }
         }
     }

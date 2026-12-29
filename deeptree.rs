@@ -10,75 +10,38 @@ use crate::{
     provider::Provider,
     stream::Reader, //
 };
-use kernel::{
-    bindings,
-    prelude::*, //
-};
+use kernel::prelude::*;
 
-/// `struct cas_deep_entry`
-#[repr(C)]
-struct DeepEntry {
-    hash: Hash,
-    kind: ObjectType,
-    size: u64,
-    name: [u8; bindings::PATH_MAX as usize],
+/// An entry of a deep tree.
+pub(crate) struct Entry<'a> {
+    pub(crate) name: &'a [u8],
+    pub(crate) kind: ObjectType,
+    pub(crate) hash: Hash,
+    /// For a directory, how many entries describe it.
+    pub(crate) size: u64,
 }
 
-/// `struct cas_deeptree`, a deep tree that is being read.
-struct DeepTree(Reader);
+/// A deep tree that is being read.
+pub(crate) struct DeepTree(Reader);
 
 impl DeepTree {
-    fn open(provider: &Provider, hash: &Hash) -> Result<Self> {
+    pub(crate) fn open(provider: &Provider, hash: &Hash) -> Result<Self> {
         let mut reader = Reader::open(&provider.object_or_blob(hash)?, true)?;
         reader.read_header(b"deeptree")?;
         Ok(Self(reader))
     }
 
-    fn next_entry(&mut self, entry: &mut DeepEntry) -> Result {
-        entry.hash = Hash::read(&mut self.0)?;
-        entry.size = self.0.read_varint()?;
-        entry.kind = ObjectType::from_mode(self.0.read_varint()?)?;
-        self.0.read_until(b'\0', &mut entry.name)?;
-        Ok(())
+    /// Reads the next entry. Its name has to fit in `name` with a zero after it.
+    pub(crate) fn next_entry<'a>(&mut self, name: &'a mut [u8]) -> Result<Entry<'a>> {
+        let hash = Hash::read(&mut self.0)?;
+        let size = self.0.read_varint()?;
+        let kind = ObjectType::from_mode(self.0.read_varint()?)?;
+        let name = self.0.read_until(b'\0', name)?;
+        Ok(Entry {
+            name,
+            kind,
+            hash,
+            size,
+        })
     }
-}
-
-// The rest is what the C code uses; `deeptree.h` declares it.
-
-/// # Safety
-///
-/// `provider` and `hash` must be valid.
-#[no_mangle]
-unsafe extern "C" fn cas_deeptree_open(
-    provider: *const Provider,
-    hash: *const Hash,
-) -> *mut DeepTree {
-    // SAFETY: The caller promises that the pointers are valid.
-    let tree = unsafe { DeepTree::open(&*provider, &*hash) };
-    match tree.and_then(|tree| Ok(KBox::new(tree, GFP_KERNEL)?)) {
-        Ok(tree) => KBox::into_raw(tree),
-        Err(e) => e.to_ptr(),
-    }
-}
-
-/// # Safety
-///
-/// `tree` must come from `cas_deeptree_open()`, and nothing else may use it at the same time.
-/// `entry` must be valid for writes and initialized.
-#[no_mangle]
-unsafe extern "C" fn cas_deeptree_next_entry(tree: *mut DeepTree, entry: *mut DeepEntry) -> c_int {
-    // SAFETY: The caller promises that the pointers are valid.
-    match unsafe { (*tree).next_entry(&mut *entry) } {
-        Ok(()) => 0,
-        Err(e) => e.to_errno(),
-    }
-}
-
-/// # Safety
-///
-/// `tree` must come from `cas_deeptree_open()`, and must not be used after this.
-#[no_mangle]
-unsafe extern "C" fn cas_deeptree_destroy(tree: *mut DeepTree) {
-    // SAFETY: The caller promises that `tree` comes from `KBox::into_raw()`.
-    drop(unsafe { KBox::from_raw(tree) });
 }
