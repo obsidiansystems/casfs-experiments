@@ -13,11 +13,11 @@ CASFS is the file-system layer of [ABFS (Another Build File Service)](https://gi
 
 ## Compatibility
 
-This branch is being converted to Rust, and only works with the kernel in
-the `casfs` branch of <https://github.com/Ericson2314/linux>, which has the
-Rust interfaces that it needs. The kernel has to be built with `CONFIG_RUST`,
-`CONFIG_ZLIB_DEFLATE=y`, and `CONFIG_CRYPTO_LIB_SHA1=y`, and the module with the
-same compiler (`make LLVM=1`).
+This branch is being converted to Rust,
+and only works with the kernel in the `casfs` branch of <https://github.com/Ericson2314/linux>,
+which has the Rust interfaces that it needs.
+The kernel has to be built with `CONFIG_RUST`, `CONFIG_ZLIB_DEFLATE=y`, and `CONFIG_CRYPTO_LIB_SHA1=y`,
+and the module with the same compiler (`make LLVM=1`).
 
 ## Use with ABFS
 
