@@ -21,3 +21,4 @@ api/tests/tests.test
 .*~
 #*#
 .#*
+api/tests/fakeserver/fakeserver
