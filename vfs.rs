@@ -17,7 +17,7 @@ use kernel::{
 };
 
 /// Returns the credentials of the current task.
-fn current_cred() -> *const bindings::cred {
+pub(crate) fn current_cred() -> *const bindings::cred {
     // SAFETY: The current task is valid, and only it can change its credentials.
     unsafe { (*Task::current_raw()).cred }
 }
@@ -158,6 +158,22 @@ unsafe impl Send for Path {}
 unsafe impl Sync for Path {}
 
 impl Path {
+    /// # Safety
+    ///
+    /// The caller must own a reference to `path`, which it passes on. Its dentry must be positive.
+    pub(crate) unsafe fn from_raw(path: bindings::path) -> Self {
+        // INVARIANT: The caller promises this.
+        Self(path)
+    }
+
+    /// Takes another reference.
+    pub(crate) fn get(&self) -> Self {
+        // SAFETY: By the type invariant the path is valid.
+        unsafe { bindings::path_get(&self.0) };
+        // INVARIANT: The reference was just taken.
+        Self(self.0)
+    }
+
     /// Passes on the reference to the caller.
     pub(crate) fn into_raw(self) -> bindings::path {
         core::mem::ManuallyDrop::new(self).0
@@ -449,6 +465,19 @@ impl OwnedFile {
     /// Passes on the reference to the caller.
     pub(crate) fn into_raw(self) -> *mut bindings::file {
         core::mem::ManuallyDrop::new(self).0.as_ptr()
+    }
+
+    pub(crate) fn as_ptr(&self) -> *mut bindings::file {
+        self.0.as_ptr()
+    }
+
+    pub(crate) fn path(&self) -> Path {
+        // SAFETY: The file is open, so it has a positive path. This takes a reference to it.
+        unsafe {
+            let path = &raw const (*self.0.as_ptr()).__bindgen_anon_1.f_path;
+            bindings::path_get(path);
+            Path::from_raw(*path)
+        }
     }
 
     pub(crate) fn dentry(&self) -> Dentry {

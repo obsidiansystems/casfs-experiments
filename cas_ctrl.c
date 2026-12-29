@@ -8,7 +8,6 @@
 #include "node.h"
 #include "cas_ctrl.h"
 #include "casfs.h"
-#include "dir_rb_tree.h"
 #include "ctrl/inode.h"
 #include "ctrl/git/inode.h"
 

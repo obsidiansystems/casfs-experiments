@@ -167,12 +167,12 @@ impl Store {
     }
 
     /// Creates the file with the changed content of an inode.
-    fn create_for_inode(&self, inode: u64) -> Result<OwnedFile> {
+    pub(crate) fn create_for_inode(&self, inode: u64) -> Result<OwnedFile> {
         self.scratch.create_for_inode(inode)
     }
 
     /// Removes a file that did not become an object.
-    fn remove(&self, file: &Dentry) {
+    pub(crate) fn remove(&self, file: &Dentry) {
         self.scratch.remove(file);
     }
 
@@ -186,6 +186,11 @@ impl Store {
             }
             result => result,
         }
+    }
+
+    /// Makes a file from the scratch directory an object. If this fails, it is still there.
+    pub(crate) fn put_file(&self, hash: &Hash, file: &Dentry) -> Result {
+        self.put(hash, "", file)
     }
 
     pub(crate) fn put_bytes(&self, hash: &Hash, data: &[u8]) -> Result {
@@ -253,70 +258,12 @@ fn file_or_err_ptr(file: Result<OwnedFile>) -> *mut bindings::file {
 ///
 /// `store` must be valid.
 #[no_mangle]
-unsafe extern "C" fn cas_store_create_scratch_file(store: *const Store) -> *mut bindings::file {
-    // SAFETY: The caller promises that `store` is valid.
-    file_or_err_ptr(unsafe { (*store).create() })
-}
-
-/// # Safety
-///
-/// `store` must be valid.
-#[no_mangle]
 unsafe extern "C" fn cas_store_create_scratch_file_inum(
     store: *const Store,
     inode: c_ulong,
 ) -> *mut bindings::file {
     // SAFETY: The caller promises that `store` is valid.
     file_or_err_ptr(unsafe { (*store).create_for_inode(inode as u64) })
-}
-
-/// # Safety
-///
-/// `store` must be valid, and `file` must be a file from its scratch directory.
-#[no_mangle]
-unsafe extern "C" fn cas_store_remove_scratch(store: *const Store, file: *mut bindings::dentry) {
-    // SAFETY: The caller promises this.
-    unsafe { (*store).remove(&Dentry::get(file)) };
-}
-
-/// # Safety
-///
-/// `store` and `hash` must be valid, and `file` must be a file from its scratch directory.
-#[no_mangle]
-unsafe extern "C" fn cas_store_put_file(
-    store: *const Store,
-    hash: *const Hash,
-    file: *mut bindings::dentry,
-) -> c_int {
-    // SAFETY: The caller promises this.
-    to_errno(unsafe { (*store).put(&*hash, "", &Dentry::get(file)) })
-}
-
-/// # Safety
-///
-/// `store` and `hash` must be valid, and `buf` must be valid for reads of `len` bytes.
-#[no_mangle]
-unsafe extern "C" fn cas_store_put_bytes(
-    store: *const Store,
-    hash: *const Hash,
-    buf: *const u8,
-    len: usize,
-) -> c_int {
-    // SAFETY: The caller promises this.
-    to_errno(unsafe { (*store).put_bytes(&*hash, core::slice::from_raw_parts(buf, len)) })
-}
-
-/// # Safety
-///
-/// `store` and `hash` must be valid, and `path` must be valid for writes.
-#[no_mangle]
-unsafe extern "C" fn cas_store_get_path(
-    store: *const Store,
-    hash: *const Hash,
-    path: *mut bindings::path,
-) -> c_int {
-    // SAFETY: The caller promises this.
-    unsafe { write_path((*store).path(&*hash), path) }
 }
 
 pub(crate) fn to_errno(result: Result) -> c_int {

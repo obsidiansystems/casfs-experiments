@@ -181,9 +181,7 @@ void tap_readdir(struct tap_ctrl *ctrl, struct cas_node *node, struct file *f)
 	if (IS_ERR(tap_data))
 		goto out;
 
-	cas_dir_snapshot_list(node);
-
-	tap_data->hash = node->dir_list_hash;
+	cas_dir_names_hash(node, &tap_data->hash);
 	tap_data->size = 0;
 
 	tap_session_add(session, tap_data);

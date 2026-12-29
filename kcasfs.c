@@ -47,6 +47,10 @@ static int __init casfs_init(void)
 {
 	int ret;
 
+	ret = cas_node_check_layout();
+	if (ret)
+		return ret;
+
 	if (casfs_max_mounts <= 0) {
 		pr_err("casfs: Invalid max_mounts value (%d). Resetting to default 512.\n",
 		       casfs_max_mounts);

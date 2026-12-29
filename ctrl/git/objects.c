@@ -109,6 +109,7 @@ static int git_commit_new(struct inode *old_dir, struct dentry *old_dentry,
 	char name[CASFS_HASH_HEX_LEN + 1];
 	struct cas_node *node;
 	struct cas_fs *fs = SB_TO_FS(old_dir->i_sb);
+	struct path path;
 	unsigned int nofs_flags;
 
 	snprintf(name, CASFS_HASH_HEX_LEN + 1, "%s%s",
@@ -120,13 +121,15 @@ static int git_commit_new(struct inode *old_dir, struct dentry *old_dentry,
 
 	/* Get the internal node details directly */
 	node = INODE_TO_CAS(d_inode(old_dentry));
-	if (!node->blob.path.dentry)
-		return -ENOENT;
+	rc = cas_file_content_path(node, &path);
+	if (rc)
+		return rc;
 
 	/* This runs with the locks of the directories held. */
 	nofs_flags = memalloc_nofs_save();
-	rc = cas_git_import(fs, &node->blob.path, &hash);
+	rc = cas_git_import(fs, &path, &hash);
 	memalloc_nofs_restore(nofs_flags);
+	path_put(&path);
 	return rc;
 }
 
@@ -334,7 +337,7 @@ static int gitfs_object_file_open(struct inode *inode, struct file *file)
 
 	cas_lock_node(inode);
 
-	if (node->blob.cache_state != CAS_CACHE_UNLOADED) {
+	if (cas_file_has_content(node)) {
 		cas_unlock_node(inode);
 		return cas_open(inode, file);
 	}

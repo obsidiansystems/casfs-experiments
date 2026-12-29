@@ -13,7 +13,6 @@
 #include <linux/atomic.h>
 #include <linux/ratelimit.h>
 #include <linux/namei.h>
-#include "dir_rb_tree.h"
 #include "casfs.h"
 #include "node.h"
 #include "fs.h"
@@ -50,7 +49,7 @@ static struct dentry *safe_add_child(struct dentry *dentry, char *name,
 	if (IS_ERR(ichild))
 		return ERR_CAST(ichild);
 
-	err = cas_dir_add_rb_node(&node->entries, name, len,
+	err = cas_dir_index_add(node, name, len,
 				  INODE_TO_CAS(ichild));
 	if (unlikely(err))
 		goto out_put_ichild;
@@ -73,7 +72,7 @@ static struct dentry *safe_add_child(struct dentry *dentry, char *name,
 out_put_dchild:
 	dput(dchild);
 out_remove_rb_node:
-	err2 = cas_dir_remove_rb_node(&node->entries, name, len,
+	err2 = cas_dir_index_remove(node, name, len,
 				      INODE_TO_CAS(ichild));
 	if (unlikely(err2))
 		pr_err("failed to clean up rb_node for child %s of dir %20phN: %pe\n",
@@ -503,7 +502,7 @@ int cas_dir_add_child(struct inode *dir, struct dentry *dentry,
 	int err;
 	struct cas_node *dir_node = INODE_TO_CAS(dir);
 
-	err = cas_dir_add_rb_node(&dir_node->entries, dentry->d_name.name,
+	err = cas_dir_index_add(dir_node, dentry->d_name.name,
 				  dentry->d_name.len, INODE_TO_CAS(new_inode));
 	if (unlikely(err))
 		return err;
@@ -965,14 +964,14 @@ int cas_link(struct dentry *source, struct inode *dir, struct dentry *dentry)
 	if (unlikely(err))
 		goto out_err_unlock;
 
-	err = cas_dir_add_rb_node(&dir_node->entries, dentry->d_name.name,
+	err = cas_dir_index_add(dir_node, dentry->d_name.name,
 				  dentry->d_name.len, INODE_TO_CAS(inode));
 	if (unlikely(err))
 		goto out_err_unlock;
 
 	err = simple_link(source, dir, dentry);
 	if (unlikely(err)) {
-		cas_dir_remove_rb_node(&dir_node->entries, dentry->d_name.name,
+		cas_dir_index_remove(dir_node, dentry->d_name.name,
 				       dentry->d_name.len, INODE_TO_CAS(inode));
 		goto out_err_unlock;
 	}
@@ -1012,7 +1011,7 @@ static int cas_remove(const char *op, struct inode *dir, struct dentry *dentry)
 	if (unlikely(err))
 		goto out;
 
-	err = cas_dir_remove_rb_node(&dir_node->entries, dentry->d_name.name,
+	err = cas_dir_index_remove(dir_node, dentry->d_name.name,
 				     dentry->d_name.len, node);
 
 	if (likely(!err)) {
@@ -1100,7 +1099,7 @@ int cas_rename(const struct mnt_idmap *mnt_userns, struct inode *old_dir,
 	cas_lock_rename(old_dir, new_dir);
 	cas_tap_rename(old, new);
 
-	err = cas_dir_remove_rb_node(&INODE_TO_CAS(old_dir)->entries,
+	err = cas_dir_index_remove(INODE_TO_CAS(old_dir),
 				     old->d_name.name, old->d_name.len,
 				     INODE_TO_CAS(d_inode(old)));
 	if (unlikely(err)) {
@@ -1111,7 +1110,7 @@ int cas_rename(const struct mnt_idmap *mnt_userns, struct inode *old_dir,
 	}
 
 	if (d_really_is_positive(new)) {
-		err = cas_dir_remove_rb_node(&INODE_TO_CAS(new_dir)->entries,
+		err = cas_dir_index_remove(INODE_TO_CAS(new_dir),
 					     new->d_name.name, new->d_name.len,
 					     INODE_TO_CAS(d_inode(new)));
 		if (unlikely(err)) {
@@ -1122,7 +1121,7 @@ int cas_rename(const struct mnt_idmap *mnt_userns, struct inode *old_dir,
 		}
 	}
 
-	err = cas_dir_add_rb_node(&INODE_TO_CAS(new_dir)->entries,
+	err = cas_dir_index_add(INODE_TO_CAS(new_dir),
 				  new->d_name.name, new->d_name.len,
 				  INODE_TO_CAS(d_inode(old)));
 	if (unlikely(err))
@@ -1155,13 +1154,13 @@ int cas_rename(const struct mnt_idmap *mnt_userns, struct inode *old_dir,
 
 out_add_new:
 	if (d_really_is_positive(new)) {
-		err2 = cas_dir_add_rb_node(&INODE_TO_CAS(new_dir)->entries,
+		err2 = cas_dir_index_add(INODE_TO_CAS(new_dir),
 					   new->d_name.name, new->d_name.len,
 					   INODE_TO_CAS(d_inode(new)));
 		WARN_ON(err2);
 	}
 out_add_old:
-	err2 = cas_dir_add_rb_node(&INODE_TO_CAS(old_dir)->entries,
+	err2 = cas_dir_index_add(INODE_TO_CAS(old_dir),
 				   old->d_name.name, old->d_name.len,
 				   INODE_TO_CAS(d_inode(old)));
 	WARN_ON(err2);
@@ -1174,7 +1173,7 @@ out_unlock:
 
 void cas_free_dir(struct cas_node *node)
 {
-	cas_dir_free_rb_nodes(&node->entries);
+	cas_dir_index_free(node);
 }
 
 static int cas_dir_open(struct inode *inode, struct file *file)
@@ -1194,35 +1193,12 @@ static int cas_dir_open(struct inode *inode, struct file *file)
 	return dcache_dir_open(inode, file);
 }
 
-void cas_dir_snapshot_list(struct cas_node *node)
-{
-	struct sha1_ctx ctx;
-	struct cas_rb_node *n;
-
-	if (node->valid_dir_list_hash)
-		return;
-
-	sha1_init(&ctx);
-
-	for (struct rb_node *rb_node = rb_first(&node->entries); rb_node;
-	     rb_node = rb_next(rb_node)) {
-		n = rb_entry(rb_node, struct cas_rb_node, rb_node);
-
-		sha1_update(&ctx, n->key, n->name_len);
-		sha1_update(&ctx, "\0", 1);
-	}
-
-	sha1_final(&ctx, node->dir_list_hash.bytes);
-	node->valid_dir_list_hash = true;
-}
-
 void cas_get_dir_list_hash(struct cas_node *node, struct cas_hash *hash)
 {
 	struct inode *inode = CAS_TO_INODE(node);
 
 	cas_lock_node(inode);
-	cas_dir_snapshot_list(node);
-	*hash = node->dir_list_hash;
+	cas_dir_names_hash(node, hash);
 	cas_unlock_node(inode);
 }
 
@@ -1265,9 +1241,7 @@ const struct file_operations cas_dir_operations = {
 	.fsync = noop_fsync,
 	.release = cas_dir_release,
 	.unlocked_ioctl = cas_dir_ioctl,
-#ifdef CONFIG_COMPAT
-	.compat_ioctl = cas_dir_compat_ioctl,
-#endif
+	.compat_ioctl = compat_ptr_ioctl,
 };
 
 struct dentry *cas_lookup(struct inode *dir, struct dentry *dentry,

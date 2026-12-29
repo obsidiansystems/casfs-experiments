@@ -17,7 +17,7 @@
 #include <linux/atomic.h>
 #include <linux/types.h>
 #include <linux/ioctl.h>
-#include "blob.h"
+#include "dir_index.h"
 #include "fs.h"
 #include "hash.h"
 #include "cas_ctrl.h"
@@ -162,7 +162,8 @@ struct cas_node {
 	struct cas_hash dir_list_hash;
 
 	/* regular file */
-	struct cas_blob blob;
+	struct path backing;
+	unsigned int backing_generation;
 	const char *ari;
 
 	/* symlink */
@@ -247,35 +248,36 @@ static inline bool cas_node_is_dirty(struct cas_node *node)
 {
 	return atomic_read(&node->dirtiness) != 0;
 }
-/* file.c */
+/* file.rs */
+int cas_node_check_layout(void);
 extern const struct file_operations cas_file_operations;
-extern int cas_force_file_hash(struct dentry *dentry,
-			       const struct cas_hash *hash, uint64_t size);
-extern int cas_force_file_ari(struct dentry *dentry, const char *ari,
-			      int ari_len, uint64_t size);
-extern void cas_free_file(struct cas_node *node);
-extern int cas_file_snapshot(struct cas_node *node);
+int cas_force_file_hash(struct dentry *dentry, const struct cas_hash *hash,
+			uint64_t size);
+int cas_force_file_ari(struct dentry *dentry, const char *ari, int ari_len,
+		       uint64_t size);
+void cas_free_file(struct cas_node *node);
+int cas_file_snapshot(struct cas_node *node);
+void cas_file_scratch_setup_external(struct cas_node *node,
+				     const struct path *path, loff_t size);
+/* The caller holds the lock of the node. */
+bool cas_file_has_content(const struct cas_node *node);
+int cas_file_content_path(struct cas_node *node, struct path *path);
 
-extern int cas_open(struct inode *inode, struct file *file);
-extern int cas_release(struct inode *inode, struct file *file);
-extern loff_t cas_llseek(struct file *file, loff_t offset, int whence);
-extern ssize_t cas_read_iter(struct kiocb *iocb, struct iov_iter *iter);
-extern ssize_t cas_write_iter(struct kiocb *iocb, struct iov_iter *iter);
-extern int cas_fsync(struct file *file, loff_t start, loff_t end, int datasync);
-extern int cas_mmap(struct file *file, struct vm_area_struct *vma);
-extern long cas_fallocate(struct file *file, int mode, loff_t offset,
-			  loff_t len);
-extern int cas_fadvise(struct file *file, loff_t offset, loff_t len,
-		       int advice);
-extern int cas_flush(struct file *file, fl_owner_t id);
-extern ssize_t cas_splice_read(struct file *in, loff_t *ppos,
-			       struct pipe_inode_info *pipe, size_t len,
-			       unsigned int flags);
-extern ssize_t cas_splice_write(struct pipe_inode_info *pipe, struct file *out,
-				loff_t *ppos, size_t len, unsigned int flags);
-extern void cas_file_scratch_setup_external(struct cas_node *node,
-					    const struct path *path,
-					    loff_t size);
+int cas_open(struct inode *inode, struct file *file);
+int cas_release(struct inode *inode, struct file *file);
+loff_t cas_llseek(struct file *file, loff_t offset, int whence);
+ssize_t cas_read_iter(struct kiocb *iocb, struct iov_iter *iter);
+ssize_t cas_write_iter(struct kiocb *iocb, struct iov_iter *iter);
+int cas_fsync(struct file *file, loff_t start, loff_t end, int datasync);
+int cas_mmap(struct file *file, struct vm_area_struct *vma);
+long cas_fallocate(struct file *file, int mode, loff_t offset, loff_t len);
+int cas_fadvise(struct file *file, loff_t offset, loff_t len, int advice);
+int cas_flush(struct file *file, fl_owner_t id);
+ssize_t cas_splice_read(struct file *in, loff_t *ppos,
+			struct pipe_inode_info *pipe, size_t len,
+			unsigned int flags);
+ssize_t cas_splice_write(struct pipe_inode_info *pipe, struct file *out,
+			 loff_t *ppos, size_t len, unsigned int flags);
 /* dir.c */
 extern const struct file_operations cas_dir_operations;
 extern int cas_dir_ensure_loaded(struct dentry *dentry);
@@ -290,7 +292,6 @@ extern int cas_dir_set_deeptree(struct dentry *dentry,
 				const struct cas_hash *hash);
 extern void cas_get_dir_list_hash(struct cas_node *node, struct cas_hash *hash);
 extern int cas_dir_snapshot(struct dentry *dentry);
-extern void cas_dir_snapshot_list(struct cas_node *node);
 
 extern struct dentry *cas_lookup(struct inode *dir, struct dentry *dentry,
 				 unsigned int flags);
@@ -315,10 +316,6 @@ extern int cas_dir_add_child(struct inode *dir, struct dentry *dentry,
 
 extern long cas_dir_ioctl(struct file *file, unsigned int cmd,
 			  unsigned long arg);
-#ifdef CONFIG_COMPAT
-extern long cas_dir_compat_ioctl(struct file *file, unsigned int cmd,
-				 unsigned long arg);
-#endif
 
 extern const struct dentry_operations casfs_dentry_operations;
 

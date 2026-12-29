@@ -4,9 +4,13 @@
 
 mod cache;
 mod deeptree;
+mod dir_ioctl;
 mod ffi;
+mod file;
 mod git;
 mod hash;
+mod index;
+mod node;
 mod object;
 mod provider;
 mod remote;

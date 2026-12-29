@@ -32,6 +32,15 @@ impl ObjectType {
     pub(crate) const FIFO: Self = Self(5);
     pub(crate) const SOCKET: Self = Self(6);
     pub(crate) const DEEPTREE: Self = Self(7);
+    pub(crate) const CTRL: Self = Self(10);
+
+    pub(crate) fn raw(self) -> c_uint {
+        self.0
+    }
+
+    pub(crate) fn is_file(self) -> bool {
+        self == Self::REG || self == Self::REG_EXEC
+    }
 
     /// Returns the type that `mode` stands for in a tree or deep tree.
     pub(crate) fn from_mode(mode: u64) -> Result<Self> {

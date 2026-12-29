@@ -4,7 +4,6 @@
  * the C code. They go away as the C code does.
  */
 
-#include "dir_rb_tree.h"
 #include "fs.h"
 #include "node.h"
 
@@ -23,24 +22,23 @@ const struct cas_store *casfs_helper_object_store(struct cas_fs *fs)
 	return cas_cache_objects(fs->cache);
 }
 
-struct cas_rb_node *casfs_helper_first_entry(struct cas_node *dir)
+/* node.rs has the same struct, and checks that this is so. */
+void casfs_helper_node_layout(size_t *out)
 {
-	return rb_entry_safe(rb_first(&dir->entries), struct cas_rb_node,
-			     rb_node);
+	*out++ = sizeof(struct cas_node);
+	*out++ = offsetof(struct cas_node, type);
+	*out++ = offsetof(struct cas_node, lock);
+	*out++ = offsetof(struct cas_node, hash);
+	*out++ = offsetof(struct cas_node, is_loaded);
+	*out++ = offsetof(struct cas_node, dirtiness);
+	*out++ = offsetof(struct cas_node, entries);
+	*out++ = offsetof(struct cas_node, dir_list_hash);
+	*out++ = offsetof(struct cas_node, backing);
+	*out++ = offsetof(struct cas_node, ari);
+	*out++ = offsetof(struct cas_node, link_i);
 }
 
-struct cas_rb_node *casfs_helper_next_entry(struct cas_rb_node *entry)
+void casfs_helper_touch(struct inode *inode)
 {
-	return rb_entry_safe(rb_next(&entry->rb_node), struct cas_rb_node,
-			     rb_node);
-}
-
-enum cas_object_type casfs_helper_node_type(const struct cas_node *node)
-{
-	return node->type;
-}
-
-bool casfs_helper_node_is_excluded(const struct cas_node *node)
-{
-	return node->is_excluded;
+	cas_touch_mtime_ctime(inode);
 }

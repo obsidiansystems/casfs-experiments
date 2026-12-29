@@ -35,7 +35,5 @@ extern int cas_hash_from_hex(const char *hex, int len, struct cas_hash *h);
 extern void cas_hash_fill_hex(const struct cas_hash *h, char *buf);
 
 extern void cas_hash_blob(const void *buf, ssize_t len, struct cas_hash *h);
-extern int cas_hash_file(struct file *file, struct cas_hash *h, loff_t *size,
-			 bool is_blob);
 
 #endif // _CASFS_HASH_H_

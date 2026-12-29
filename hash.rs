@@ -4,15 +4,16 @@
 
 //! Git object hashes.
 
-use crate::stream::Reader;
+use crate::{
+    stream::Reader,
+    vfs::OwnedFile, //
+};
 use core::fmt::Write;
 use kernel::{
-    bindings,
     crypto::sha1::{
         self,
         Sha1, //
     },
-    fs::File,
     page::PAGE_SIZE,
     prelude::*,
     str::Formatter, //
@@ -35,6 +36,10 @@ impl Hash {
 
     pub(crate) fn from_digest(bytes: [u8; sha1::DIGEST_SIZE]) -> Self {
         Self { bytes }
+    }
+
+    pub(crate) fn to_bytes(self) -> [u8; sha1::DIGEST_SIZE] {
+        self.bytes
     }
 
     pub(crate) fn as_bytes(&self) -> &[u8] {
@@ -97,38 +102,19 @@ impl Hash {
         }
     }
 
-    /// Hashes the content of `file`, and returns the hash with the number of bytes hashed.
-    fn of_file(file: &File, is_blob: bool) -> Result<(Self, i64)> {
-        // SAFETY: `file` is an open file, so its inode is valid.
-        let len = unsafe { bindings::i_size_read((*file.as_ptr()).f_inode) };
-
-        // SAFETY: `file` is an open file.
-        let pos = unsafe { bindings::vfs_llseek(file.as_ptr(), 0, bindings::SEEK_SET as i32) };
-        if pos < 0 {
-            return Err(Error::from_errno(pos as i32));
-        }
-
+    /// Hashes the content of `file` as that of a Git blob, and returns the hash with the size.
+    pub(crate) fn of_file(file: &OwnedFile) -> Result<(Self, i64)> {
+        let len = file.size() as i64;
         let mut buf = KVec::from_elem(0u8, PAGE_SIZE, GFP_KERNEL)?;
-        let mut ctx = if is_blob {
-            blob_hasher(len as u64)
-        } else {
-            Sha1::new()
-        };
-
-        let mut offset = 0;
-        while offset < len {
-            let want = usize::try_from(len - offset).map_or(PAGE_SIZE, |n| n.min(PAGE_SIZE));
-            // SAFETY: `file` is an open file, and `buf` is valid for writes of `want` bytes.
-            let n = unsafe {
-                bindings::kernel_read(file.as_ptr(), buf.as_mut_ptr().cast(), want, &mut offset)
-            };
-            match usize::try_from(n) {
-                Ok(0) => return Err(EIO),
-                Ok(n) => ctx.update(&buf[..n]),
-                Err(_) => return Err(Error::from_errno(n as i32)),
+        let mut ctx = blob_hasher(len as u64);
+        let mut pos = 0;
+        while pos < len {
+            let want = usize::try_from(len - pos).map_or(PAGE_SIZE, |n| n.min(PAGE_SIZE));
+            match file.read(&mut buf[..want], &mut pos)? {
+                0 => return Err(EIO),
+                n => ctx.update(&buf[..n]),
             }
         }
-
         Ok((
             Self {
                 bytes: ctx.finish(),
@@ -232,30 +218,4 @@ unsafe extern "C" fn cas_hash_blob(buf: *const u8, len: usize, h: *mut Hash) {
     let data = unsafe { core::slice::from_raw_parts(buf, len) };
     // SAFETY: The caller promises that `h` is valid for writes.
     unsafe { h.write(Hash::of_blob(data)) };
-}
-
-/// # Safety
-///
-/// `file` must be an open file whose position nothing else is using, and `h` and `size` must be
-/// valid for writes.
-#[no_mangle]
-unsafe extern "C" fn cas_hash_file(
-    file: *mut bindings::file,
-    h: *mut Hash,
-    size: *mut i64,
-    is_blob: bool,
-) -> c_int {
-    // SAFETY: The caller promises that `file` is an open file.
-    let file = unsafe { File::from_raw_file(file) };
-    match Hash::of_file(file, is_blob) {
-        Ok((hash, len)) => {
-            // SAFETY: The caller promises that `h` and `size` are valid for writes.
-            unsafe {
-                h.write(hash);
-                size.write(len);
-            }
-            0
-        }
-        Err(e) => e.to_errno(),
-    }
 }

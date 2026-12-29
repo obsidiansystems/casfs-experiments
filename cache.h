@@ -16,20 +16,8 @@ struct cas_store;
  * Files that are not complete yet. The one for an inode is emptied if it
  * exists.
  */
-struct file *cas_store_create_scratch_file(const struct cas_store *store);
 struct file *cas_store_create_scratch_file_inum(const struct cas_store *store,
 						unsigned long inum);
-void cas_store_remove_scratch(const struct cas_store *store,
-			      struct dentry *dentry);
-
-/* If this fails, the scratch file still has to be removed. */
-int cas_store_put_file(const struct cas_store *store,
-		       const struct cas_hash *hash, struct dentry *dentry);
-int cas_store_put_bytes(const struct cas_store *store,
-			const struct cas_hash *hash, const void *buf,
-			size_t len);
-int cas_store_get_path(const struct cas_store *store,
-		       const struct cas_hash *hash, struct path *path);
 
 struct cas_cache;
 

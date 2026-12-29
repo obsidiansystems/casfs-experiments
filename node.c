@@ -7,10 +7,8 @@
 #include <linux/xattr.h>
 #include <linux/namei.h>
 #include <linux/parser.h>
-#include "blob.h"
 #include "node.h"
 #include "fs.h"
-#include "dir_rb_tree.h"
 #include "cas_tap.h"
 #include "cas_ctrl.h"
 #include "ctrl/git/inode.h"
@@ -184,7 +182,7 @@ struct inode *cas_new_node(struct super_block *sb, enum cas_object_type type,
 		lockdep_set_class(&node->lock, &cas_dir_lock_key);
 	cas_set_node_hash(node, hash, size);
 	cas_set_node_commit_hash(node, &cas_zero_hash);
-	cas_dir_init_rb_tree(&node->entries);
+	node->entries = RB_ROOT;
 	set_nlink(inode, 1);
 	atomic_set(&node->dirtiness, 0);
 
@@ -205,7 +203,8 @@ struct inode *cas_new_node(struct super_block *sb, enum cas_object_type type,
 					(S_IFREG |
 					 (type == CAS_TYPE_REG ? 0644 : 0755)) :
 					(S_IFREG | mode);
-		cas_blob_init(&node->blob);
+		node->backing = (struct path){};
+		node->backing_generation = 0;
 		node->backend_type = cas_type_blob;
 		node->ari = NULL;
 		break;

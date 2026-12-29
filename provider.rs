@@ -7,6 +7,8 @@
 use crate::{
     cache::Cache,
     ffi::{
+        self,
+        Fs,
         RequestType,
         Sysfs, //
     },
@@ -17,8 +19,7 @@ use crate::{
     },
     store::{
         to_errno,
-        write_path,
-        Store, //
+        write_path, //
     },
     vfs::Path, //
 };
@@ -36,7 +37,7 @@ pub(crate) struct Provider {
 }
 
 /// The longest identifier of a file that does not have a hash.
-const MAX_ARI_LEN: usize = 4096;
+pub(crate) const MAX_ARI_LEN: usize = 4096;
 
 /// `struct cas_stat_info`
 #[repr(C)]
@@ -67,12 +68,12 @@ fn hide_details(e: Error) -> Error {
 }
 
 impl Provider {
-    fn cache(&self) -> &Cache {
+    pub(crate) fn cache(&self) -> &Cache {
         // SAFETY: The C code destroys the cache after this.
         unsafe { &*self.cache }
     }
 
-    fn status(&self) -> Result {
+    pub(crate) fn status(&self) -> Result {
         self.remote.as_ref().map_or(Ok(()), Remote::status)
     }
 
@@ -98,8 +99,15 @@ impl Provider {
         result.map_err(hide_details)
     }
 
-    fn blob(&self, hash: &Hash) -> Result<Path> {
+    pub(crate) fn blob(&self, hash: &Hash) -> Result<Path> {
         self.get(message::FETCH_BLOB, hash, |cache| cache.blobs().path(hash))
+    }
+
+    /// Returns the path of a commit or tree.
+    pub(crate) fn object(&self, hash: &Hash) -> Result<Path> {
+        self.get(message::FETCH_OBJECT, hash, |cache| {
+            cache.objects().path(hash)
+        })
     }
 
     /// Returns the paths of a tree and the sizes of its entries.
@@ -126,7 +134,7 @@ impl Provider {
     }
 
     /// Returns the path of a file that is named by an identifier instead of its hash.
-    fn ari(&self, ari: &[u8]) -> Result<Path> {
+    pub(crate) fn ari(&self, ari: &[u8]) -> Result<Path> {
         if ari.is_empty() || ari.len() > MAX_ARI_LEN {
             return Err(EINVAL);
         }
@@ -173,12 +181,10 @@ impl Provider {
         remote.report(kind, hash);
     }
 
-    fn store(&self, kind: RequestType) -> Result<(&Store, u8)> {
-        match kind {
-            RequestType::BLOB => Ok((self.cache().blobs(), message::FETCH_BLOB)),
-            RequestType::TREE => Ok((self.cache().objects(), message::FETCH_TREE)),
-            RequestType::OBJECT => Ok((self.cache().objects(), message::FETCH_OBJECT)),
-            _ => Err(EINVAL),
+    /// Tells the daemon that an object is used.
+    pub(crate) fn report_use(&self, hash: &Hash) {
+        if let Some(remote) = &self.remote {
+            remote.report(message::NOTIFY_USE, hash);
         }
     }
 }
@@ -231,28 +237,29 @@ unsafe extern "C" fn cas_provider_check(provider: *const Provider) -> c_int {
     to_errno(unsafe { (*provider).status() })
 }
 
+/// Stores the content of a file, and tells the daemon about it.
+///
 /// # Safety
 ///
-/// `provider` and `hash` must be valid.
+/// `fs` and `hash` must be valid, and `buf` must be valid for reads of `len` bytes.
 #[no_mangle]
-unsafe extern "C" fn cas_provider_queue_new_object(
-    provider: *const Provider,
+unsafe extern "C" fn cas_fs_new_blob(
+    fs: *mut Fs,
     hash: *const Hash,
-    kind: RequestType,
-) {
-    // SAFETY: The caller promises that these are valid.
-    unsafe { (*provider).report_new(&*hash, kind) };
-}
-
-/// # Safety
-///
-/// `provider` and `hash` must be valid.
-#[no_mangle]
-unsafe extern "C" fn cas_provider_queue_notify_use(provider: *const Provider, hash: *const Hash) {
-    // SAFETY: The caller promises that these are valid.
-    let (provider, hash) = unsafe { (&*provider, &*hash) };
-    if let Some(remote) = &provider.remote {
-        remote.report(message::NOTIFY_USE, hash);
+    buf: *const u8,
+    len: usize,
+) -> c_int {
+    // SAFETY: The caller promises this.
+    unsafe {
+        let provider = &*ffi::casfs_helper_provider(fs);
+        let stored = provider
+            .cache()
+            .blobs()
+            .put_bytes(&*hash, core::slice::from_raw_parts(buf, len));
+        if stored.is_ok() {
+            provider.report_new(&*hash, RequestType::BLOB);
+        }
+        to_errno(stored)
     }
 }
 
@@ -311,42 +318,6 @@ unsafe extern "C" fn cas_provider_get_blob_size(
             .blob(&*hash)
             .map(|path| size.write(path.size() as isize))
     })
-}
-
-/// # Safety
-///
-/// `provider` and `hash` must be valid, and `path` must be valid for writes.
-#[no_mangle]
-unsafe extern "C" fn cas_provider_path(
-    provider: *const Provider,
-    kind: RequestType,
-    hash: *const Hash,
-    path: *mut bindings::path,
-) -> c_int {
-    // SAFETY: The caller promises that these are valid.
-    let (provider, hash) = unsafe { (&*provider, &*hash) };
-    let found = provider
-        .store(kind)
-        .and_then(|(store, message)| provider.get(message, hash, |_| store.path(hash)));
-    // SAFETY: The caller promises that `path` is valid for writes.
-    unsafe { write_path(found, path) }
-}
-
-/// # Safety
-///
-/// `provider` must be valid, `ari` must be a valid string or null, and `path` must be valid for
-/// writes.
-#[no_mangle]
-unsafe extern "C" fn cas_provider_ari_path(
-    provider: *const Provider,
-    ari: *const c_char,
-    path: *mut bindings::path,
-) -> c_int {
-    if ari.is_null() {
-        return ENOENT.to_errno();
-    }
-    // SAFETY: The caller promises this.
-    unsafe { write_path((*provider).ari(CStr::from_char_ptr(ari).to_bytes()), path) }
 }
 
 /// # Safety

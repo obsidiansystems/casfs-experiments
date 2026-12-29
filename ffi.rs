@@ -4,7 +4,7 @@
 
 use crate::{
     hash::Hash,
-    object::ObjectType,
+    node::Node,
     provider::Provider,
     store::Store, //
 };
@@ -29,18 +29,6 @@ opaque! {
     Sysfs;
     /// `struct cas_fs`, a mounted file system.
     Fs;
-    /// `struct cas_node`, an inode.
-    Node;
-}
-
-/// `struct cas_rb_node`, an entry of a directory.
-#[repr(C)]
-pub(crate) struct DirIndexEntry {
-    rb_node: bindings::rb_node,
-    pub(crate) node: *mut Node,
-    pub(crate) key: *const u8,
-    pub(crate) name_len: c_int,
-    pub(crate) inc_in_tree: bool,
 }
 
 /// `enum cas_req_obj_type`
@@ -63,10 +51,23 @@ extern "C" {
     pub(crate) fn casfs_helper_provider(fs: *mut Fs) -> *const Provider;
     pub(crate) fn casfs_helper_blob_store(fs: *mut Fs) -> *const Store;
     pub(crate) fn casfs_helper_object_store(fs: *mut Fs) -> *const Store;
-    pub(crate) fn casfs_helper_first_entry(dir: *mut Node) -> *mut DirIndexEntry;
-    pub(crate) fn casfs_helper_next_entry(entry: *mut DirIndexEntry) -> *mut DirIndexEntry;
-    pub(crate) fn casfs_helper_node_type(node: *const Node) -> ObjectType;
-    pub(crate) fn casfs_helper_node_is_excluded(node: *const Node) -> bool;
+    pub(crate) fn casfs_helper_node_layout(out: *mut usize);
+    pub(crate) fn casfs_helper_touch(inode: *mut bindings::inode);
+
+    pub(crate) fn block_signals(old: *mut bindings::sigset_t);
+    pub(crate) fn unblock_signals(old: *mut bindings::sigset_t);
+
+    pub(crate) fn cas_dir_changed(dentry: *mut bindings::dentry);
+    pub(crate) fn cas_dir_ensure_loaded(dentry: *mut bindings::dentry) -> c_int;
+    pub(crate) fn cas_getattr(
+        idmap: *const bindings::mnt_idmap,
+        path: *const bindings::path,
+        stat: *mut bindings::kstat,
+        request_mask: u32,
+        flags: c_uint,
+    ) -> c_int;
+    pub(crate) fn cas_tap_open(file: *mut bindings::file, read_only: bool);
+    pub(crate) fn cas_tap_attr_change(dentry: *mut bindings::dentry);
 
     pub(crate) fn cas_snapshot_node(node: *mut Node, hash: *mut Hash, size: *mut u64) -> c_int;
 

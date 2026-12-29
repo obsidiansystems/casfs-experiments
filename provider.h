@@ -39,12 +39,6 @@ void cas_provider_destroy(struct cas_provider *provider);
 /* The last error of the daemon, or 0. */
 int cas_provider_check(const struct cas_provider *provider);
 
-/* Tell the daemon about an object. These do not wait. */
-void cas_provider_queue_new_object(const struct cas_provider *provider,
-				   const struct cas_hash *hash,
-				   enum cas_req_obj_type type);
-void cas_provider_queue_notify_use(const struct cas_provider *provider,
-				   const struct cas_hash *hash);
 
 int cas_provider_get_blob_path(const struct cas_provider *provider,
 			       const struct cas_hash *hash, struct path *path);
@@ -54,11 +48,6 @@ int cas_provider_get_blob_bytes(const struct cas_provider *provider,
 				ssize_t *file_size);
 int cas_provider_get_blob_size(const struct cas_provider *provider,
 			       const struct cas_hash *hash, ssize_t *size);
-int cas_provider_path(const struct cas_provider *provider,
-		      enum cas_req_obj_type type, const struct cas_hash *hash,
-		      struct path *path);
-int cas_provider_ari_path(const struct cas_provider *provider, const char *ari,
-			  struct path *path);
 /* This does not get the object. */
 int cas_provider_query_stat(const struct cas_provider *provider,
 			    const struct cas_hash *hash,

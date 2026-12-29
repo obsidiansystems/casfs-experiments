@@ -528,19 +528,6 @@ struct super_operations cas_super_ops = { .alloc_inode = cas_alloc_inode,
 					  .show_options = cas_show_options,
 					  .statfs = cas_statfs };
 
-int cas_fs_new_blob(struct cas_fs *fs, const struct cas_hash *hash,
-		    const void *buf, size_t len)
-{
-	int err = cas_store_put_bytes(cas_cache_blobs(fs->cache), hash, buf,
-				      len);
-
-	if (likely(!err))
-		cas_provider_queue_new_object(fs->provider, hash,
-					      cas_type_blob);
-
-	return err;
-}
-
 void cas_fs_root_dir_change(struct cas_fs *fs, const struct cas_hash *hash)
 {
 	pr_debug("root has a new hash %20phN\n", hash);

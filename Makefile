@@ -31,10 +31,6 @@ root_objs := \
 	cas_ctrl.o \
 	cas_tap.o \
 	dir.o \
-	dir_ioctl.o \
-	dir_rb_tree.o \
-	file.o \
-	blob.o \
 	fs.o \
 	helpers.o \
 	kcasfs.o \

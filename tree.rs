@@ -9,12 +9,14 @@
 use crate::{
     ffi::{
         self,
-        DirIndexEntry,
         Fs,
-        Node,
         RequestType, //
     },
     hash::Hash,
+    node::{
+        Locked,
+        Node, //
+    },
     object::ObjectType,
     store::Store,
     stream::{
@@ -25,8 +27,7 @@ use crate::{
 };
 use core::{
     fmt::Write,
-    mem::MaybeUninit,
-    ptr::NonNull, //
+    mem::MaybeUninit, //
 };
 use kernel::{
     bindings,
@@ -81,39 +82,6 @@ impl Tree {
     }
 }
 
-/// The entries of a directory, in the order that Git wants.
-///
-/// # Invariants
-///
-/// `next` is null or an entry of a directory that does not change while this exists.
-struct Entries {
-    next: *mut DirIndexEntry,
-}
-
-impl Entries {
-    /// # Safety
-    ///
-    /// `dir` must be a directory, and the caller must keep it locked while it uses the result.
-    unsafe fn new(dir: *mut Node) -> Self {
-        // INVARIANT: The caller promises that `dir` stays locked.
-        Self {
-            // SAFETY: The caller promises that `dir` is a directory.
-            next: unsafe { ffi::casfs_helper_first_entry(dir) },
-        }
-    }
-}
-
-impl Iterator for Entries {
-    type Item = NonNull<DirIndexEntry>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let entry = NonNull::new(self.next)?;
-        // SAFETY: By the type invariant this is an entry.
-        self.next = unsafe { ffi::casfs_helper_next_entry(entry.as_ptr()) };
-        Some(entry)
-    }
-}
-
 /// Formats `args` in `buf`, which must be large enough.
 fn format<'a>(buf: &'a mut [u8], args: kernel::fmt::Arguments<'_>) -> Result<&'a [u8]> {
     let mut f = Formatter::new(buf);
@@ -128,7 +96,7 @@ fn format<'a>(buf: &'a mut [u8], args: kernel::fmt::Arguments<'_>) -> Result<&'a
 /// # Safety
 ///
 /// `dir` must be a directory of `fs`, and the caller must have locked it.
-unsafe fn store(fs: &Fs, dir: *mut Node, old_hash: &Hash) -> Result<Option<(Hash, u64)>> {
+unsafe fn store(fs: &Fs, dir: &Node, old_hash: &Hash) -> Result<Option<(Hash, u64)>> {
     let fs = core::ptr::from_ref(fs).cast_mut();
     // SAFETY: `fs` is valid, and so is its store for as long.
     let store = unsafe { &*ffi::casfs_helper_object_store(fs) };
@@ -137,45 +105,33 @@ unsafe fn store(fs: &Fs, dir: *mut Node, old_hash: &Hash) -> Result<Option<(Hash
     // The size comes first in a tree, so find it out before writing anything.
     let mut size = 0;
     // SAFETY: The caller promises that `dir` is locked.
-    for entry in unsafe { Entries::new(dir) } {
-        // SAFETY: The directory is locked, so nothing else uses the entry, and its node is valid.
-        let entry = unsafe { &mut *entry.as_ptr() };
+    let mut dir = unsafe { Locked::borrow(dir) };
+    for (name, child) in dir.index_mut().iter_mut() {
         // This can change at any time, but the tree has to agree with the size.
-        // SAFETY: The node is valid.
-        entry.inc_in_tree = !unsafe { ffi::casfs_helper_node_is_excluded(entry.node) };
-        if !entry.inc_in_tree {
-            continue;
+        child.in_tree = !child.node().is_excluded();
+        if child.in_tree {
+            let mode = child.node().kind().tree_mode()?;
+            size += format(&mut buf, fmt!("{mode:o} "))?.len()
+                + name.as_bytes().len()
+                + 1
+                + size_of::<Hash>();
         }
-        // SAFETY: The node is valid.
-        let mode = unsafe { ffi::casfs_helper_node_type(entry.node) }.tree_mode()?;
-        size += format(&mut buf, fmt!("{mode:o} "))?.len()
-            + entry.name_len as usize
-            + 1
-            + size_of::<Hash>();
     }
 
     let mut git = Writer::new(store, true)?;
     let mut sizes = Writer::new(store, false)?;
     git.write(format(&mut buf, fmt!("tree {size}\0"))?)?;
 
-    // SAFETY: As above.
-    for entry in unsafe { Entries::new(dir) } {
-        // SAFETY: As above.
-        let entry = unsafe { &*entry.as_ptr() };
-        if !entry.inc_in_tree {
-            continue;
-        }
-        // SAFETY: The node is valid.
-        let mode = unsafe { ffi::casfs_helper_node_type(entry.node) }.tree_mode()?;
+    for (name, child) in dir.index().iter().filter(|(_, child)| child.in_tree) {
+        let mode = child.node().kind().tree_mode()?;
         git.write(format(&mut buf, fmt!("{mode:o} "))?)?;
-        // SAFETY: The key starts with the name.
-        git.write(unsafe { core::slice::from_raw_parts(entry.key, entry.name_len as usize) })?;
+        git.write(name.as_bytes())?;
         git.write(b"\0")?;
 
         let mut hash = Hash::ZERO;
         let mut size = 0;
         // SAFETY: The arguments are valid.
-        to_result(unsafe { ffi::cas_snapshot_node(entry.node, &mut hash, &mut size) })?;
+        to_result(unsafe { ffi::cas_snapshot_node(child.node().as_ptr(), &mut hash, &mut size) })?;
         git.write(hash.as_bytes())?;
         sizes.write(&size.to_le_bytes())?;
     }
@@ -284,7 +240,7 @@ unsafe extern "C" fn cas_tree_store(
     len: *mut u64,
 ) -> c_int {
     // SAFETY: The caller promises all of this.
-    match unsafe { store(&*fs, dir, &*old_hash) } {
+    match unsafe { store(&*fs, &*dir, &*old_hash) } {
         Ok(None) => 0,
         Ok(Some((new_hash, new_len))) => {
             // SAFETY: The caller promises that these are valid for writes.
