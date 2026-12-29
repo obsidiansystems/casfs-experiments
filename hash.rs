@@ -57,7 +57,8 @@ impl Hash {
     pub(crate) const EMPTY_FILE: Self = known(b"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
 
     /// Parses a hash from exactly [`HEX_LEN`] hexadecimal digits.
-    const fn from_hex(hex: &[u8]) -> Option<Self> {
+    /// Parses `hex`, which has to be exactly as long as a hash.
+    pub(crate) const fn from_hex(hex: &[u8]) -> Option<Self> {
         if hex.len() != HEX_LEN {
             return None;
         }
@@ -73,17 +74,6 @@ impl Hash {
             i += 1;
         }
         Some(Self { bytes })
-    }
-
-    fn to_hex(self) -> [u8; HEX_LEN] {
-        const DIGITS: &[u8; 16] = b"0123456789abcdef";
-
-        let mut hex = [0; HEX_LEN];
-        for (out, byte) in hex.chunks_exact_mut(2).zip(self.bytes) {
-            out[0] = DIGITS[usize::from(byte >> 4)];
-            out[1] = DIGITS[usize::from(byte & 0xf)];
-        }
-        hex
     }
 
     /// Hashes `data` as it is.
@@ -193,20 +183,6 @@ unsafe extern "C" fn cas_hash_from_hex(hex: *const u8, len: c_int, h: *mut Hash)
     // SAFETY: The caller promises that `h` is valid for writes.
     unsafe { h.write(hash) };
     0
-}
-
-/// # Safety
-///
-/// `h` must be valid for reads, and `buf` for writes of `HEX_LEN + 1` bytes.
-#[no_mangle]
-unsafe extern "C" fn cas_hash_fill_hex(h: *const Hash, buf: *mut u8) {
-    // SAFETY: The caller promises that `h` is valid for reads.
-    let hex = unsafe { *h }.to_hex();
-    // SAFETY: The caller promises that `buf` is valid for writes of `HEX_LEN + 1` bytes.
-    unsafe {
-        buf.cast::<[u8; HEX_LEN]>().write(hex);
-        buf.add(HEX_LEN).write(0);
-    }
 }
 
 /// # Safety

@@ -32,7 +32,6 @@ static inline int cas_hash_cmp(const struct cas_hash *h1,
 
 extern int cas_hash_from_hex(const char *hex, int len, struct cas_hash *h);
 
-extern void cas_hash_fill_hex(const struct cas_hash *h, char *buf);
 
 extern void cas_hash_blob(const void *buf, ssize_t len, struct cas_hash *h);
 

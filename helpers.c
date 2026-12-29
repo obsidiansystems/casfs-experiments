@@ -38,6 +38,16 @@ void casfs_helper_node_layout(size_t *out)
 	*out++ = offsetof(struct cas_node, link_i);
 }
 
+int casfs_helper_check(struct cas_fs *fs)
+{
+	return cas_fs_check(fs);
+}
+
+bool casfs_helper_ready(struct cas_fs *fs)
+{
+	return fs->ready;
+}
+
 void casfs_helper_touch(struct inode *inode)
 {
 	cas_touch_mtime_ctime(inode);

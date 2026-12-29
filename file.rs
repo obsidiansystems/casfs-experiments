@@ -758,8 +758,50 @@ fn replace(node: &Node, hash: Option<&Hash>, ari: Option<&[u8]>, size: i64) -> R
     Ok(true)
 }
 
+/// # Safety
+///
+/// `dentry` must be that of a regular file.
+unsafe fn replace_in_parent(
+    dentry: *mut bindings::dentry,
+    hash: Option<&Hash>,
+    ari: Option<&[u8]>,
+    size: i64,
+) -> Result {
+    // SAFETY: The caller promises that this is valid.
+    unsafe {
+        let node = Node::from_inode((*dentry).d_inode);
+        if replace(node, hash, ari, size)? && !node.is_excluded() {
+            ffi::cas_dir_changed((*dentry).d_parent);
+        }
+    }
+    Ok(())
+}
+
+/// Makes a file the one with this hash.
+///
+/// # Safety
+///
+/// `dentry` must be that of a regular file.
+pub(crate) unsafe fn force_hash(dentry: *mut bindings::dentry, hash: &Hash, size: i64) -> Result {
+    // SAFETY: The caller promises this.
+    unsafe { replace_in_parent(dentry, Some(hash), None, size) }
+}
+
+/// Makes a file the one with this identifier.
+///
+/// # Safety
+///
+/// `dentry` must be that of a regular file.
+pub(crate) unsafe fn force_ari(dentry: *mut bindings::dentry, ari: &[u8], size: i64) -> Result {
+    if !(1..=MAX_ARI_LEN).contains(&ari.len()) {
+        return Err(EINVAL);
+    }
+    // SAFETY: The caller promises this.
+    unsafe { replace_in_parent(dentry, None, Some(ari), size) }
+}
+
 /// Makes the content an object, if it was changed.
-fn snapshot(node: &Node) -> Result {
+pub(crate) fn snapshot(node: &Node) -> Result {
     if node.backend() == Backend::Ari {
         return Err(EINVAL);
     }
@@ -808,58 +850,6 @@ fn snapshot(node: &Node) -> Result {
 }
 
 // The rest is what the C code uses; `node.h` declares it.
-
-/// # Safety
-///
-/// `dentry` must be that of a regular file.
-unsafe fn after_replacing(dentry: *mut bindings::dentry, result: Result<bool>) -> c_int {
-    // SAFETY: The caller promises that this is valid.
-    unsafe {
-        let node = Node::from_inode((*dentry).d_inode);
-        if matches!(result, Ok(true)) && !node.is_excluded() {
-            ffi::cas_dir_changed((*dentry).d_parent);
-        }
-    }
-    to_errno(result.map(drop))
-}
-
-/// # Safety
-///
-/// `dentry` must be that of a regular file, and `hash` must be valid.
-#[no_mangle]
-unsafe extern "C" fn cas_force_file_hash(
-    dentry: *mut bindings::dentry,
-    hash: *const Hash,
-    size: u64,
-) -> c_int {
-    // SAFETY: The caller promises this.
-    unsafe {
-        let node = Node::from_inode((*dentry).d_inode);
-        after_replacing(dentry, replace(node, Some(&*hash), None, size as i64))
-    }
-}
-
-/// # Safety
-///
-/// `dentry` must be that of a regular file, and `ari` must be valid for reads of `len` bytes.
-#[no_mangle]
-unsafe extern "C" fn cas_force_file_ari(
-    dentry: *mut bindings::dentry,
-    ari: *const u8,
-    len: c_int,
-    size: u64,
-) -> c_int {
-    let len = match usize::try_from(len) {
-        Ok(len) if (1..=MAX_ARI_LEN).contains(&len) => len,
-        _ => return EINVAL.to_errno(),
-    };
-    // SAFETY: The caller promises this.
-    unsafe {
-        let node = Node::from_inode((*dentry).d_inode);
-        let ari = core::slice::from_raw_parts(ari, len);
-        after_replacing(dentry, replace(node, None, Some(ari), size as i64))
-    }
-}
 
 /// # Safety
 ///

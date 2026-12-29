@@ -1193,15 +1193,6 @@ static int cas_dir_open(struct inode *inode, struct file *file)
 	return dcache_dir_open(inode, file);
 }
 
-void cas_get_dir_list_hash(struct cas_node *node, struct cas_hash *hash)
-{
-	struct inode *inode = CAS_TO_INODE(node);
-
-	cas_lock_node(inode);
-	cas_dir_names_hash(node, hash);
-	cas_unlock_node(inode);
-}
-
 static int cas_dir_iterate(struct file *file, struct dir_context *ctx)
 {
 	int err;

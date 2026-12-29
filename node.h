@@ -86,21 +86,6 @@ struct casfs_read_dir_args {
 #define IOCTL_TAP_CMD_FINISHED CASFS_IOC_TAP_FINISHED
 #define CASFS_IOC_TAP_FINISHED_OLD _IO('T', 1)
 
-#define CAS_XATTR_HASH "hash"
-#define CAS_XATTR_BIN_HASH "bin_hash"
-#define CAS_XATTR_HASH_SIZE "hash_size"
-#define CAS_XATTR_HASH_STAT "hash_stat"
-#define CAS_XATTR_DIR_LIST_HASH "dir_list_hash"
-#define CAS_XATTR_DEEPTREE "deeptree"
-#define CAS_XATTR_LOADED "loaded"
-#define CAS_XATTR_DEBUG "debug"
-#define CAS_XATTR_DIRTY "dirty"
-#define CAS_XATTR_CTRL "ctrl"
-#define CAS_XATTR_TYPE "type"
-#define CAS_XATTR_EXCLUDE "exclude"
-#define CAS_XATTR_STATUS "fs_status"
-#define CAS_XATTR_ARI_SIZE "ari_size"
-#define CAS_XATTR_BACKEND_STAT "backend_stat"
 
 #define CAS_MAX_ARI_LEN 4096
 
@@ -251,10 +236,6 @@ static inline bool cas_node_is_dirty(struct cas_node *node)
 /* file.rs */
 int cas_node_check_layout(void);
 extern const struct file_operations cas_file_operations;
-int cas_force_file_hash(struct dentry *dentry, const struct cas_hash *hash,
-			uint64_t size);
-int cas_force_file_ari(struct dentry *dentry, const char *ari, int ari_len,
-		       uint64_t size);
 void cas_free_file(struct cas_node *node);
 int cas_file_snapshot(struct cas_node *node);
 void cas_file_scratch_setup_external(struct cas_node *node,
@@ -290,7 +271,6 @@ extern int cas_force_dir_hash(struct dentry *dentry,
 			      const struct cas_hash *hash);
 extern int cas_dir_set_deeptree(struct dentry *dentry,
 				const struct cas_hash *hash);
-extern void cas_get_dir_list_hash(struct cas_node *node, struct cas_hash *hash);
 extern int cas_dir_snapshot(struct dentry *dentry);
 
 extern struct dentry *cas_lookup(struct inode *dir, struct dentry *dentry,
@@ -319,20 +299,21 @@ extern long cas_dir_ioctl(struct file *file, unsigned int cmd,
 
 extern const struct dentry_operations casfs_dentry_operations;
 
+/* xattr.rs */
+int cas_xattr_get(const struct xattr_handler *handler, struct dentry *dentry,
+		  struct inode *inode, const char *name, void *buffer,
+		  size_t size);
+int cas_xattr_set(const struct xattr_handler *handler,
+		  const struct mnt_idmap *mnt_userns, struct dentry *dentry,
+		  struct inode *inode, const char *name, const void *buffer,
+		  size_t size, int flags);
+
 /* node.c */
 extern void cas_destroy_inode(struct inode *inode);
 int cas_setattr(const struct mnt_idmap *mnt_userns, struct dentry *dentry,
 		struct iattr *attr);
 int cas_getattr(const struct mnt_idmap *mnt_userns, const struct path *path,
 		struct kstat *stat, u32 request_mask, unsigned int flags);
-extern int cas_xattr_get(const struct xattr_handler *handler,
-			 struct dentry *dentry, struct inode *inode,
-			 const char *name, void *buffer, size_t size);
-extern int cas_xattr_set(const struct xattr_handler *handler,
-			 const struct mnt_idmap *mnt_userns,
-			 struct dentry *dentry, struct inode *inode,
-			 const char *name, const void *buffer, size_t size,
-			 int flags);
 extern int cas_snapshot_node(struct cas_node *node, struct cas_hash *hash,
 			     uint64_t *size);
 extern int cas_load_symlink(struct inode *inode);

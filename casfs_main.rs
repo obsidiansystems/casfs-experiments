@@ -19,6 +19,7 @@ mod store;
 mod stream;
 mod tree;
 mod vfs;
+mod xattr;
 
 /// What comes before the messages of this crate.
 const __LOG_PREFIX: &[u8] = b"casfs\0";

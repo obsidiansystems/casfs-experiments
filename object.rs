@@ -32,6 +32,8 @@ impl ObjectType {
     pub(crate) const FIFO: Self = Self(5);
     pub(crate) const SOCKET: Self = Self(6);
     pub(crate) const DEEPTREE: Self = Self(7);
+    pub(crate) const GIT_OBJECTS_DIR: Self = Self(8);
+    pub(crate) const GIT_OBJECT_DIR: Self = Self(9);
     pub(crate) const CTRL: Self = Self(10);
 
     pub(crate) fn raw(self) -> c_uint {
@@ -40,6 +42,31 @@ impl ObjectType {
 
     pub(crate) fn is_file(self) -> bool {
         self == Self::REG || self == Self::REG_EXEC
+    }
+
+    pub(crate) fn is_dir(self) -> bool {
+        [
+            Self::DIR,
+            Self::COMMIT,
+            Self::GIT_OBJECTS_DIR,
+            Self::GIT_OBJECT_DIR,
+        ]
+        .contains(&self)
+    }
+
+    /// Returns what user space calls this.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::REG => "reg",
+            Self::REG_EXEC => "reg_exec",
+            Self::DIR => "dir",
+            Self::COMMIT => "commit",
+            Self::SYMLINK => "symlink",
+            Self::FIFO => "fifo",
+            Self::SOCKET => "socket",
+            Self::CTRL => "ctrl",
+            _ => "???",
+        }
     }
 
     /// Returns the type that `mode` stands for in a tree or deep tree.

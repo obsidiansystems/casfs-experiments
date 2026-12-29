@@ -46,8 +46,6 @@ int cas_provider_get_blob_path(const struct cas_provider *provider,
 int cas_provider_get_blob_bytes(const struct cas_provider *provider,
 				const struct cas_hash *hash, void **read_buf,
 				ssize_t *file_size);
-int cas_provider_get_blob_size(const struct cas_provider *provider,
-			       const struct cas_hash *hash, ssize_t *size);
 /* This does not get the object. */
 int cas_provider_query_stat(const struct cas_provider *provider,
 			    const struct cas_hash *hash,

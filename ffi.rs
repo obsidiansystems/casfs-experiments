@@ -52,6 +52,8 @@ extern "C" {
     pub(crate) fn casfs_helper_blob_store(fs: *mut Fs) -> *const Store;
     pub(crate) fn casfs_helper_object_store(fs: *mut Fs) -> *const Store;
     pub(crate) fn casfs_helper_node_layout(out: *mut usize);
+    pub(crate) fn casfs_helper_check(fs: *mut Fs) -> c_int;
+    pub(crate) fn casfs_helper_ready(fs: *mut Fs) -> bool;
     pub(crate) fn casfs_helper_touch(inode: *mut bindings::inode);
 
     pub(crate) fn block_signals(old: *mut bindings::sigset_t);
@@ -59,6 +61,16 @@ extern "C" {
 
     pub(crate) fn cas_dir_changed(dentry: *mut bindings::dentry);
     pub(crate) fn cas_dir_ensure_loaded(dentry: *mut bindings::dentry) -> c_int;
+    pub(crate) fn cas_dir_snapshot(dentry: *mut bindings::dentry) -> c_int;
+    pub(crate) fn cas_force_dir_hash(dentry: *mut bindings::dentry, hash: *const Hash) -> c_int;
+    pub(crate) fn cas_dir_set_deeptree(dentry: *mut bindings::dentry, hash: *const Hash) -> c_int;
+    pub(crate) fn cas_ctrl_xattr_set(
+        dentry: *mut bindings::dentry,
+        inode: *mut bindings::inode,
+        name: *const c_char,
+        value: *const c_void,
+        size: usize,
+    ) -> c_int;
     pub(crate) fn cas_getattr(
         idmap: *const bindings::mnt_idmap,
         path: *const bindings::path,

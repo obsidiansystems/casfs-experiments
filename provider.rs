@@ -305,23 +305,6 @@ unsafe extern "C" fn cas_provider_get_blob_bytes(
 
 /// # Safety
 ///
-/// `provider` and `hash` must be valid, and `size` must be valid for writes.
-#[no_mangle]
-unsafe extern "C" fn cas_provider_get_blob_size(
-    provider: *const Provider,
-    hash: *const Hash,
-    size: *mut isize,
-) -> c_int {
-    // SAFETY: The caller promises this.
-    to_errno(unsafe {
-        (*provider)
-            .blob(&*hash)
-            .map(|path| size.write(path.size() as isize))
-    })
-}
-
-/// # Safety
-///
 /// `provider` and `hash` must be valid, and `stat` must be valid for writes.
 #[no_mangle]
 unsafe extern "C" fn cas_provider_query_stat(

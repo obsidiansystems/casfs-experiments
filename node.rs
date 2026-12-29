@@ -138,6 +138,27 @@ impl Node {
         unsafe { (&raw const (*self.data()).debug).read_volatile() }
     }
 
+    pub(crate) fn set_excluded(&self, excluded: bool) {
+        // SAFETY: This is valid, and is read at any time.
+        unsafe { (&raw mut (*self.data()).is_excluded).write_volatile(excluded) };
+    }
+
+    pub(crate) fn set_debug(&self, debug: bool) {
+        // SAFETY: This is valid, and is read at any time.
+        unsafe { (&raw mut (*self.data()).debug).write_volatile(debug) };
+    }
+
+    pub(crate) fn mode(&self) -> bindings::umode_t {
+        // SAFETY: The inode is valid, and this can change at any time.
+        unsafe { (&raw const (*self.inode()).i_mode).read_volatile() }
+    }
+
+    /// Returns whether mounting has finished.
+    pub(crate) fn is_fs_ready(&self) -> bool {
+        // SAFETY: This is valid for as long as there are inodes.
+        unsafe { ffi::casfs_helper_ready(self.fs()) }
+    }
+
     pub(crate) fn is_loaded(&self) -> bool {
         // SAFETY: This is valid, and can change at any time.
         unsafe { (&raw const (*self.data()).is_loaded).read_volatile() }
