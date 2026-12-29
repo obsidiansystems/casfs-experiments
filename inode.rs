@@ -11,6 +11,7 @@ use crate::{
         self,
         Operations, //
     },
+    git_dir,
     hash::Hash,
     node::Node,
     object::ObjectType, //
@@ -82,11 +83,11 @@ impl NewInode {
                     dir::FILE_OPERATIONS.as_ptr(),
                 ),
                 ObjectType::GIT_OBJECTS_DIR => (
-                    &raw const ffi::gitfs_objects_dir_inode_operations,
+                    git_dir::OBJECTS_INODE_OPERATIONS.as_ptr(),
                     dir::FILE_OPERATIONS.as_ptr(),
                 ),
                 ObjectType::GIT_OBJECT_DIR => (
-                    &raw const ffi::gitfs_object_dir_inode_operations,
+                    git_dir::OBJECT_INODE_OPERATIONS.as_ptr(),
                     dir::FILE_OPERATIONS.as_ptr(),
                 ),
                 ObjectType::SYMLINK => (
@@ -114,14 +115,6 @@ impl NewInode {
     /// Passes on the reference to the caller.
     pub(crate) fn into_raw(self) -> *mut bindings::inode {
         core::mem::ManuallyDrop::new(self).0
-    }
-
-    /// # Safety
-    ///
-    /// The caller must own a reference to `inode`, which it passes on.
-    pub(crate) unsafe fn from_raw(inode: *mut bindings::inode) -> Self {
-        // INVARIANT: The caller promises this.
-        Self(inode)
     }
 }
 
@@ -248,19 +241,4 @@ unsafe extern "C" fn cas_destroy_inode(inode: *mut bindings::inode) {
         file::free(&mut node);
     }
     node.free();
-}
-
-/// # Safety
-///
-/// This must only be called by the VFS.
-#[no_mangle]
-unsafe extern "C" fn cas_getattr(
-    idmap: *const bindings::mnt_idmap,
-    path: *const bindings::path,
-    stat: *mut bindings::kstat,
-    request_mask: u32,
-    flags: c_uint,
-) -> c_int {
-    // SAFETY: The caller promises this.
-    unsafe { getattr(idmap, path, stat, request_mask, flags) }
 }

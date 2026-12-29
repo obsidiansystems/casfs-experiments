@@ -68,7 +68,7 @@ unsafe fn node_of<'a>(dentry: *mut bindings::dentry) -> &'a Node {
 /// # Safety
 ///
 /// `dentry` must be valid, and its name must not change for `'a`.
-unsafe fn name_of<'a>(dentry: *mut bindings::dentry) -> &'a [u8] {
+pub(crate) unsafe fn name_of<'a>(dentry: *mut bindings::dentry) -> &'a [u8] {
     // SAFETY: The caller promises this.
     unsafe {
         let name = &(*dentry).__bindgen_anon_1.d_name;
@@ -80,7 +80,7 @@ unsafe fn name_of<'a>(dentry: *mut bindings::dentry) -> &'a [u8] {
 /// # Safety
 ///
 /// `dentry` must be valid.
-unsafe fn is_positive(dentry: *mut bindings::dentry) -> bool {
+pub(crate) unsafe fn is_positive(dentry: *mut bindings::dentry) -> bool {
     // SAFETY: The caller promises this.
     unsafe { !(*dentry).d_inode.is_null() }
 }
@@ -419,7 +419,11 @@ pub(crate) unsafe fn set_deep_tree(dentry: *mut bindings::dentry, hash: &Hash) -
 ///
 /// `dentry` must be negative, and the caller must hold the inode lock of its parent, which must be
 /// a directory of this file system.
-unsafe fn create(dentry: *mut bindings::dentry, new: NewInode, record: impl FnOnce()) -> Result {
+pub(crate) unsafe fn create(
+    dentry: *mut bindings::dentry,
+    new: NewInode,
+    record: impl FnOnce(),
+) -> Result {
     // SAFETY: The caller promises this. The entry is in the index for as long as it is in the
     // directory, which has a reference to the inode.
     unsafe {
@@ -483,7 +487,11 @@ unsafe extern "C" fn create_file(
 /// # Safety
 ///
 /// As for [`create`].
-unsafe fn make_dir(dentry: *mut bindings::dentry, kind: ObjectType, mode: Option<u32>) -> Result {
+pub(crate) unsafe fn make_dir(
+    dentry: *mut bindings::dentry,
+    kind: ObjectType,
+    mode: Option<u32>,
+) -> Result {
     // SAFETY: The caller promises this.
     unsafe {
         let new = NewInode::new((*dentry).d_sb, kind, &Hash::EMPTY_DIR, EMPTY_SIZE, mode);
@@ -584,7 +592,7 @@ unsafe extern "C" fn symlink(
 /// # Safety
 ///
 /// This must only be called by the VFS.
-unsafe extern "C" fn link(
+pub(crate) unsafe extern "C" fn link(
     source: *mut bindings::dentry,
     dir_inode: *mut bindings::inode,
     dentry: *mut bindings::dentry,
@@ -791,7 +799,7 @@ unsafe fn rename_locked(old: *mut bindings::dentry, new: *mut bindings::dentry) 
 /// # Safety
 ///
 /// This must only be called by the VFS.
-unsafe extern "C" fn rename(
+pub(crate) unsafe extern "C" fn rename(
     _: *const bindings::mnt_idmap,
     _: *mut bindings::inode,
     old: *mut bindings::dentry,
@@ -816,7 +824,7 @@ unsafe extern "C" fn rename(
 /// # Safety
 ///
 /// This must only be called by the VFS.
-unsafe extern "C" fn lookup(
+pub(crate) unsafe extern "C" fn lookup(
     dir: *mut bindings::inode,
     dentry: *mut bindings::dentry,
     _: c_uint,
@@ -968,165 +976,3 @@ static casfs_dentry_operations: Operations<bindings::dentry_operations> =
         // SAFETY: Zero is valid for all of the members.
         ..unsafe { core::mem::zeroed() }
     });
-
-// The rest is what the C code uses for the directories with Git objects; `node.h` declares it. All
-// of them have the requirements of the functions that they call.
-
-/// # Safety
-///
-/// As for [`lookup`].
-#[no_mangle]
-unsafe extern "C" fn cas_lookup(
-    dir: *mut bindings::inode,
-    dentry: *mut bindings::dentry,
-    flags: c_uint,
-) -> *mut bindings::dentry {
-    // SAFETY: The caller promises this.
-    unsafe { lookup(dir, dentry, flags) }
-}
-
-/// # Safety
-///
-/// As for [`mkdir`].
-#[no_mangle]
-unsafe extern "C" fn cas_mkdir(
-    idmap: *const bindings::mnt_idmap,
-    dir: *mut bindings::inode,
-    dentry: *mut bindings::dentry,
-    mode: bindings::umode_t,
-) -> *mut bindings::dentry {
-    // SAFETY: The caller promises this.
-    unsafe { mkdir(idmap, dir, dentry, mode) }
-}
-
-/// # Safety
-///
-/// As for [`create`].
-#[no_mangle]
-unsafe extern "C" fn cas_mkdir_internal(
-    _: *mut bindings::inode,
-    dentry: *mut bindings::dentry,
-    kind: ObjectType,
-    mode: bindings::umode_t,
-) -> *mut bindings::dentry {
-    let mode = (mode != 0).then_some(u32::from(mode));
-    // SAFETY: The caller promises this.
-    match unsafe { make_dir(dentry, kind, mode) } {
-        Ok(()) => null_mut(),
-        Err(e) => e.to_ptr(),
-    }
-}
-
-/// # Safety
-///
-/// As for [`unlink`].
-#[no_mangle]
-unsafe extern "C" fn cas_unlink(dir: *mut bindings::inode, dentry: *mut bindings::dentry) -> c_int {
-    // SAFETY: The caller promises this.
-    unsafe { unlink(dir, dentry) }
-}
-
-/// # Safety
-///
-/// As for [`rmdir`].
-#[no_mangle]
-unsafe extern "C" fn cas_rmdir(dir: *mut bindings::inode, dentry: *mut bindings::dentry) -> c_int {
-    // SAFETY: The caller promises this.
-    unsafe { rmdir(dir, dentry) }
-}
-
-/// # Safety
-///
-/// As for [`rename`].
-#[no_mangle]
-unsafe extern "C" fn cas_rename(
-    idmap: *const bindings::mnt_idmap,
-    old_dir: *mut bindings::inode,
-    old: *mut bindings::dentry,
-    new_dir: *mut bindings::inode,
-    new: *mut bindings::dentry,
-    flags: c_uint,
-) -> c_int {
-    // SAFETY: The caller promises this.
-    unsafe { rename(idmap, old_dir, old, new_dir, new, flags) }
-}
-
-/// # Safety
-///
-/// As for [`create_file`].
-#[no_mangle]
-unsafe extern "C" fn cas_create(
-    idmap: *const bindings::mnt_idmap,
-    dir: *mut bindings::inode,
-    dentry: *mut bindings::dentry,
-    mode: bindings::umode_t,
-) -> c_int {
-    // SAFETY: The caller promises this.
-    unsafe { create_file(idmap, dir, dentry, mode) }
-}
-
-/// # Safety
-///
-/// As for [`mknod`].
-#[no_mangle]
-unsafe extern "C" fn cas_mknod(
-    idmap: *const bindings::mnt_idmap,
-    dir: *mut bindings::inode,
-    dentry: *mut bindings::dentry,
-    mode: bindings::umode_t,
-    device: bindings::dev_t,
-) -> c_int {
-    // SAFETY: The caller promises this.
-    unsafe { mknod(idmap, dir, dentry, mode, device) }
-}
-
-/// # Safety
-///
-/// As for [`symlink`].
-#[no_mangle]
-unsafe extern "C" fn cas_symlink(
-    idmap: *const bindings::mnt_idmap,
-    dir: *mut bindings::inode,
-    dentry: *mut bindings::dentry,
-    target: *const c_char,
-) -> c_int {
-    // SAFETY: The caller promises this.
-    unsafe { symlink(idmap, dir, dentry, target) }
-}
-
-/// # Safety
-///
-/// As for [`link`].
-#[no_mangle]
-unsafe extern "C" fn cas_link(
-    source: *mut bindings::dentry,
-    dir: *mut bindings::inode,
-    dentry: *mut bindings::dentry,
-) -> c_int {
-    // SAFETY: The caller promises this.
-    unsafe { link(source, dir, dentry) }
-}
-
-/// Puts an inode in a directory whose lock is held. If this works, it takes over the reference.
-///
-/// # Safety
-///
-/// `dentry` must be negative and in `dir`, whose lock the caller must hold. `inode` must be a new
-/// inode.
-#[no_mangle]
-unsafe extern "C" fn cas_dir_add_child(
-    dir: *mut bindings::inode,
-    dentry: *mut bindings::dentry,
-    inode: *mut bindings::inode,
-) -> c_int {
-    // SAFETY: The caller promises this.
-    unsafe {
-        let mut dir = Locked::borrow(Node::from_inode(dir));
-        let result = dir.add_entry(name_of(dentry), Node::from_inode(inode));
-        if result.is_ok() {
-            bindings::d_make_persistent(dentry, NewInode::from_raw(inode).into_raw());
-            dir.touch();
-        }
-        to_errno(result)
-    }
-}

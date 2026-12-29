@@ -15,7 +15,6 @@ use crate::{
 };
 use core::fmt::Write;
 use kernel::{
-    bindings,
     prelude::*,
     str::{
         BStr,
@@ -245,42 +244,9 @@ impl Drop for Scratch<'_> {
     }
 }
 
-// The rest is what the C code uses; `cache.h` declares it.
-
-fn file_or_err_ptr(file: Result<OwnedFile>) -> *mut bindings::file {
-    match file {
-        Ok(file) => file.into_raw(),
-        Err(e) => e.to_ptr(),
-    }
-}
-
-/// # Safety
-///
-/// `store` must be valid.
-#[no_mangle]
-unsafe extern "C" fn cas_store_create_scratch_file_inum(
-    store: *const Store,
-    inode: c_ulong,
-) -> *mut bindings::file {
-    // SAFETY: The caller promises that `store` is valid.
-    file_or_err_ptr(unsafe { (*store).create_for_inode(inode as u64) })
-}
-
 pub(crate) fn to_errno(result: Result) -> c_int {
     match result {
         Ok(()) => 0,
         Err(e) => e.to_errno(),
     }
-}
-
-/// Passes on a path to C code.
-///
-/// # Safety
-///
-/// `out` must be valid for writes.
-pub(crate) unsafe fn write_path(path: Result<Path>, out: *mut bindings::path) -> c_int {
-    to_errno(path.map(|path| {
-        // SAFETY: The caller promises that `out` is valid for writes.
-        unsafe { out.write(path.into_raw()) }
-    }))
 }

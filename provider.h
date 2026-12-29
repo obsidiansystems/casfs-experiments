@@ -22,12 +22,6 @@ enum cas_req_obj_type {
 	cas_type_ari,
 };
 
-struct cas_stat_info {
-	uint64_t size;
-	uint32_t mode;
-	enum cas_req_obj_type type;
-};
-
 /* Without a socket_path, there is only the cache. */
 struct cas_provider *cas_provider_create(const struct cas_cache *cache,
 					 struct casfs_sysfs *sysfs,
@@ -38,13 +32,5 @@ void cas_provider_destroy(struct cas_provider *provider);
 
 /* The last error of the daemon, or 0. */
 int cas_provider_check(const struct cas_provider *provider);
-
-
-int cas_provider_get_blob_path(const struct cas_provider *provider,
-			       const struct cas_hash *hash, struct path *path);
-/* This does not get the object. */
-int cas_provider_query_stat(const struct cas_provider *provider,
-			    const struct cas_hash *hash,
-			    struct cas_stat_info *stat);
 
 #endif /* _PROVIDER_H_ */

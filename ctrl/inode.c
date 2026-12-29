@@ -35,7 +35,6 @@
 
 #include "inode.h"
 #include "tap/inode.h"
-#include "git/inode.h"
 
 /* Control provides user read-only directory */
 const struct inode_operations ctrlfs_dir_inode_operations = {
@@ -84,10 +83,6 @@ struct inode *cas_ctrl_iget(struct super_block *sb, const struct inode *dir,
 	}
 	unlock_new_inode(inode);
 	return inode;
-}
-
-void cas_ctrl_destroy_inode(struct inode *inode)
-{
 }
 
 static int ctrl_mknod(struct inode *dir, struct dentry *dentry, umode_t mode,

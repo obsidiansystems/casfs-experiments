@@ -12,12 +12,6 @@
 /* A directory of files named by their hash. */
 struct cas_store;
 
-/*
- * Files that are not complete yet. The one for an inode is emptied if it
- * exists.
- */
-struct file *cas_store_create_scratch_file_inum(const struct cas_store *store,
-						unsigned long inum);
 
 struct cas_cache;
 

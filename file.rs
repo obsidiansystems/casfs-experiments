@@ -23,6 +23,7 @@ use crate::{
     },
     object::ObjectType,
     provider::MAX_ARI_LEN,
+    signal::BlockedSignals,
     store::to_errno,
     vfs::{
         OwnedFile,
@@ -79,6 +80,13 @@ impl Locked<'_> {
         Ok(())
     }
 
+    /// Uses a file from the scratch directory as the content.
+    pub(crate) fn set_scratch(&mut self, path: Path, size: i64) {
+        self.set_backing(Some(path));
+        self.set_changed();
+        self.set_size(size);
+    }
+
     fn set_changed(&mut self) {
         self.set_dirtiness(1);
         // Now this has content of its own.
@@ -103,9 +111,9 @@ impl Locked<'_> {
     ///
     /// # Safety
     ///
-    /// `file` must be an open file with this inode, for which [`cas_open`] was successful.
+    /// `file` must be an open file with this inode, for which [`open`] was successful.
     unsafe fn real_file(&mut self, file: *mut bindings::file) -> Result<RealFile> {
-        // SAFETY: The caller promises that this was set by `cas_open()`. It is only used with the
+        // SAFETY: The caller promises that this was set by `open()`. It is only used with the
         // lock.
         let open = unsafe { &mut *(*file).private_data.cast::<OpenFile>() };
         if let (Some(real), true) = (&open.real, open.generation == self.generation()) {
@@ -277,8 +285,10 @@ fn to_ssize(result: Result<isize>) -> isize {
 ///
 /// This and the other functions with this comment must be called by the VFS, for a file of this
 /// file system.
-#[no_mangle]
-unsafe extern "C" fn cas_open(inode: *mut bindings::inode, file: *mut bindings::file) -> c_int {
+pub(crate) unsafe extern "C" fn open(
+    inode: *mut bindings::inode,
+    file: *mut bindings::file,
+) -> c_int {
     let open = || -> Result {
         // SAFETY: The VFS calls this with a file that is being opened.
         unsafe {
@@ -317,9 +327,8 @@ unsafe extern "C" fn cas_open(inode: *mut bindings::inode, file: *mut bindings::
 
 /// # Safety
 ///
-/// See [`cas_open`].
-#[no_mangle]
-unsafe extern "C" fn cas_release(inode: *mut bindings::inode, file: *mut bindings::file) -> c_int {
+/// See [`open`].
+unsafe extern "C" fn release(inode: *mut bindings::inode, file: *mut bindings::file) -> c_int {
     // SAFETY: The VFS calls this once for each file that was opened, when nothing uses it anymore.
     unsafe {
         let open = core::mem::replace(&mut (*file).private_data, core::ptr::null_mut());
@@ -336,9 +345,8 @@ unsafe extern "C" fn cas_release(inode: *mut bindings::inode, file: *mut binding
 
 /// # Safety
 ///
-/// See [`cas_open`].
-#[no_mangle]
-unsafe extern "C" fn cas_llseek(file: *mut bindings::file, offset: i64, whence: c_int) -> i64 {
+/// See [`open`].
+unsafe extern "C" fn llseek(file: *mut bindings::file, offset: i64, whence: c_int) -> i64 {
     let seek = || -> Result<i64> {
         // SAFETY: The VFS calls this with an open file, and nothing else uses its position.
         unsafe {
@@ -367,12 +375,8 @@ unsafe extern "C" fn cas_llseek(file: *mut bindings::file, offset: i64, whence: 
 
 /// # Safety
 ///
-/// See [`cas_open`].
-#[no_mangle]
-unsafe extern "C" fn cas_read_iter(
-    iocb: *mut bindings::kiocb,
-    iter: *mut bindings::iov_iter,
-) -> isize {
+/// See [`open`].
+unsafe extern "C" fn read_iter(iocb: *mut bindings::kiocb, iter: *mut bindings::iov_iter) -> isize {
     let read = || -> Result<isize> {
         // SAFETY: The VFS calls this with an open file.
         unsafe {
@@ -398,9 +402,8 @@ unsafe extern "C" fn cas_read_iter(
 
 /// # Safety
 ///
-/// See [`cas_open`].
-#[no_mangle]
-unsafe extern "C" fn cas_write_iter(
+/// See [`open`].
+unsafe extern "C" fn write_iter(
     iocb: *mut bindings::kiocb,
     iter: *mut bindings::iov_iter,
 ) -> isize {
@@ -430,9 +433,8 @@ unsafe extern "C" fn cas_write_iter(
 
 /// # Safety
 ///
-/// See [`cas_open`].
-#[no_mangle]
-unsafe extern "C" fn cas_splice_read(
+/// See [`open`].
+unsafe extern "C" fn splice_read(
     file: *mut bindings::file,
     pos: *mut i64,
     pipe: *mut bindings::pipe_inode_info,
@@ -465,9 +467,8 @@ unsafe extern "C" fn cas_splice_read(
 
 /// # Safety
 ///
-/// See [`cas_open`].
-#[no_mangle]
-unsafe extern "C" fn cas_splice_write(
+/// See [`open`].
+unsafe extern "C" fn splice_write(
     pipe: *mut bindings::pipe_inode_info,
     file: *mut bindings::file,
     pos: *mut i64,
@@ -516,9 +517,8 @@ unsafe fn kiocb(file: *mut bindings::file, pos: i64) -> bindings::kiocb {
 
 /// # Safety
 ///
-/// See [`cas_open`].
-#[no_mangle]
-unsafe extern "C" fn cas_fsync(file: *mut bindings::file, _: i64, _: i64, data: c_int) -> c_int {
+/// See [`open`].
+unsafe extern "C" fn fsync(file: *mut bindings::file, _: i64, _: i64, data: c_int) -> c_int {
     // SAFETY: The VFS calls this with an open file.
     unsafe {
         match to_read(file) {
@@ -530,25 +530,20 @@ unsafe extern "C" fn cas_fsync(file: *mut bindings::file, _: i64, _: i64, data: 
 
 /// # Safety
 ///
-/// See [`cas_open`].
-#[no_mangle]
-unsafe extern "C" fn cas_mmap(
-    file: *mut bindings::file,
-    vma: *mut bindings::vm_area_struct,
-) -> c_int {
+/// See [`open`].
+unsafe extern "C" fn mmap(file: *mut bindings::file, vma: *mut bindings::vm_area_struct) -> c_int {
     // SAFETY: The VFS calls this with an open file, and with the lock for the memory.
     unsafe {
         let flags = (*vma).__bindgen_anon_2.vm_flags;
         // User space does not expect to be interrupted here.
-        let mut signals = MaybeUninit::uninit();
-        ffi::block_signals(signals.as_mut_ptr());
+        let signals = BlockedSignals::new();
         // The file has to be writable for the first.
         let real = if flags & bindings::VM_SHARED != 0 {
             to_write(file)
         } else {
             to_read(file)
         };
-        ffi::unblock_signals(signals.as_mut_ptr());
+        drop(signals);
         match real {
             // The mapping gets its own reference.
             Ok(real) => bindings::backing_file_mmap(real.as_ptr(), vma, &mut backing_ctx()),
@@ -559,9 +554,8 @@ unsafe extern "C" fn cas_mmap(
 
 /// # Safety
 ///
-/// See [`cas_open`].
-#[no_mangle]
-unsafe extern "C" fn cas_fallocate(
+/// See [`open`].
+unsafe extern "C" fn fallocate(
     file: *mut bindings::file,
     mode: c_int,
     offset: i64,
@@ -587,9 +581,8 @@ unsafe extern "C" fn cas_fallocate(
 
 /// # Safety
 ///
-/// See [`cas_open`].
-#[no_mangle]
-unsafe extern "C" fn cas_fadvise(
+/// See [`open`].
+unsafe extern "C" fn fadvise(
     file: *mut bindings::file,
     offset: i64,
     len: i64,
@@ -606,9 +599,8 @@ unsafe extern "C" fn cas_fadvise(
 
 /// # Safety
 ///
-/// See [`cas_open`].
-#[no_mangle]
-unsafe extern "C" fn cas_flush(file: *mut bindings::file, id: bindings::fl_owner_t) -> c_int {
+/// See [`open`].
+unsafe extern "C" fn flush(file: *mut bindings::file, id: bindings::fl_owner_t) -> c_int {
     // SAFETY: The VFS calls this with an open file.
     unsafe {
         let real = {
@@ -634,8 +626,7 @@ unsafe extern "C" fn cas_flush(file: *mut bindings::file, id: bindings::fl_owner
 /// # Safety
 ///
 /// This must be called by the VFS.
-#[no_mangle]
-unsafe extern "C" fn cas_setattr(
+unsafe extern "C" fn setattr(
     idmap: *const bindings::mnt_idmap,
     dentry: *mut bindings::dentry,
     attr: *mut bindings::iattr,
@@ -711,29 +702,37 @@ impl<T> Operations<T> {
     pub(crate) const fn as_ptr(&self) -> *const T {
         &self.0
     }
+
+    /// Returns the operations, to make some that are only partly different.
+    pub(crate) const fn get(&self) -> T
+    where
+        T: Copy,
+    {
+        self.0
+    }
 }
 
 pub(crate) static FILE_OPERATIONS: Operations<bindings::file_operations> =
     Operations(bindings::file_operations {
-        open: Some(cas_open),
-        release: Some(cas_release),
-        llseek: Some(cas_llseek),
-        read_iter: Some(cas_read_iter),
-        write_iter: Some(cas_write_iter),
-        splice_read: Some(cas_splice_read),
-        splice_write: Some(cas_splice_write),
-        fsync: Some(cas_fsync),
-        mmap: Some(cas_mmap),
-        fallocate: Some(cas_fallocate),
-        fadvise: Some(cas_fadvise),
-        flush: Some(cas_flush),
+        open: Some(open),
+        release: Some(release),
+        llseek: Some(llseek),
+        read_iter: Some(read_iter),
+        write_iter: Some(write_iter),
+        splice_read: Some(splice_read),
+        splice_write: Some(splice_write),
+        fsync: Some(fsync),
+        mmap: Some(mmap),
+        fallocate: Some(fallocate),
+        fadvise: Some(fadvise),
+        flush: Some(flush),
         // SAFETY: Zero is valid for all of the members.
         ..unsafe { core::mem::zeroed() }
     });
 
 pub(crate) static INODE_OPERATIONS: Operations<bindings::inode_operations> =
     Operations(bindings::inode_operations {
-        setattr: Some(cas_setattr),
+        setattr: Some(setattr),
         getattr: Some(inode::getattr),
         // SAFETY: Zero is valid for all of the members.
         ..unsafe { core::mem::zeroed() }
@@ -810,6 +809,13 @@ pub(crate) unsafe fn force_ari(dentry: *mut bindings::dentry, ari: &[u8], size: 
     unsafe { replace_in_parent(dentry, None, Some(ari), size) }
 }
 
+/// Returns the file with the content.
+pub(crate) fn content(node: &Node) -> Result<Path> {
+    let mut node = node.lock();
+    node.load()?;
+    node.backing().map(Path::get).ok_or(ENOENT)
+}
+
 /// Frees what a file has. Nothing may use it after this.
 pub(crate) fn free(node: &mut Locked<'_>) {
     node.reset();
@@ -863,47 +869,4 @@ pub(crate) fn snapshot(node: &Node) -> Result {
     node.set_content(&hash, size);
     node.provider().report_new(&hash, RequestType::BLOB);
     Ok(())
-}
-
-// The rest is what the C code uses; `node.h` declares it.
-
-/// Uses a file from the scratch directory as the content.
-///
-/// # Safety
-///
-/// `node` must be a regular file, and `path` must be a file in the scratch directory.
-#[no_mangle]
-unsafe extern "C" fn cas_file_scratch_setup_external(
-    node: *mut Node,
-    path: *const Path,
-    size: i64,
-) {
-    // SAFETY: The caller promises this.
-    let (mut node, path) = unsafe { ((*node).lock(), &*path) };
-    node.set_backing(Some(path.get()));
-    node.set_changed();
-    node.set_size(size);
-}
-
-/// Returns whether the content of a file is in the cache or was changed.
-///
-/// # Safety
-///
-/// `node` must be a regular file, and the caller must hold its lock.
-#[no_mangle]
-unsafe extern "C" fn cas_file_has_content(node: *const Node) -> bool {
-    // SAFETY: The caller promises this.
-    unsafe { Locked::borrow(&*node).backing().is_some() }
-}
-
-/// # Safety
-///
-/// `node` must be a regular file, and `path` must be valid for writes.
-#[no_mangle]
-unsafe extern "C" fn cas_file_content_path(node: *mut Node, path: *mut bindings::path) -> c_int {
-    // SAFETY: The caller promises this.
-    unsafe {
-        let content = (*node).lock().backing().map(Path::get);
-        crate::store::write_path(content.ok_or(ENOENT), path)
-    }
 }

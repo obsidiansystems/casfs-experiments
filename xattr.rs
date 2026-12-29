@@ -8,6 +8,7 @@ use crate::{
     dir,
     ffi,
     file,
+    git_dir,
     hash::Hash,
     node::{
         Backend,
@@ -283,6 +284,33 @@ impl Target<'_> {
     }
 }
 
+/// Makes a directory that is not only for files, from its type and its name.
+///
+/// # Safety
+///
+/// `dentry` must be that of `node`, and the caller must hold the inode lock.
+unsafe fn make_special(node: &Node, dentry: *mut bindings::dentry, value: &[u8]) -> Result {
+    let at = value.iter().position(|c| *c == b':').ok_or(EINVAL)?;
+    let (kind, name) = (&value[..at], &value[at + 1..]);
+    if name.is_empty() {
+        return Err(EINVAL);
+    }
+    // SAFETY: The caller promises this, and the name is valid.
+    unsafe {
+        match kind {
+            b"ctrl" | b"gitobj" if node.kind() != ObjectType::DIR => Err(ENOTDIR),
+            b"ctrl" => to_result(ffi::cas_ctrl_mnt(
+                dentry,
+                node.as_ptr(),
+                name.as_ptr(),
+                name.len(),
+            )),
+            b"gitobj" => git_dir::make(dentry, name),
+            _ => Err(EINVAL),
+        }
+    }
+}
+
 // The rest is what the C code uses; `node.h` declares it.
 
 /// # Safety
@@ -335,8 +363,7 @@ unsafe extern "C" fn cas_xattr_set(
                 core::slice::from_raw_parts(buffer.cast::<u8>(), size)
             };
             match CStr::from_char_ptr(name).to_bytes() {
-                b"ctrl" if value.is_empty() => Err(EINVAL),
-                b"ctrl" => to_result(ffi::cas_ctrl_xattr_set(dentry, inode, name, buffer, size)),
+                b"ctrl" => make_special(node, dentry, value),
                 _ if node.kind() == ObjectType::CTRL => Err(EOPNOTSUPP),
                 name => Target { node, dentry }.set(name, value),
             }

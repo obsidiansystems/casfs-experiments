@@ -20,7 +20,7 @@ use kernel::{
 };
 
 /// The length of a hash in hexadecimal.
-const HEX_LEN: usize = 2 * sha1::DIGEST_SIZE;
+pub(crate) const HEX_LEN: usize = 2 * sha1::DIGEST_SIZE;
 
 /// `struct cas_hash`, the SHA-1 hash that names an object.
 #[repr(C)]
@@ -160,21 +160,3 @@ const fn known(hex: &[u8]) -> Hash {
 
 #[no_mangle]
 static cas_empty_dir_hash: Hash = Hash::EMPTY_DIR;
-
-/// # Safety
-///
-/// `hex` must be valid for reads of `len` bytes, and `h` must be valid for writes.
-#[no_mangle]
-unsafe extern "C" fn cas_hash_from_hex(hex: *const u8, len: c_int, h: *mut Hash) -> c_int {
-    if len as usize != HEX_LEN {
-        return EINVAL.to_errno();
-    }
-    // SAFETY: The caller promises that `hex` is valid for reads of `len` bytes.
-    let hex = unsafe { core::slice::from_raw_parts(hex, HEX_LEN) };
-    let Some(hash) = Hash::from_hex(hex) else {
-        return EINVAL.to_errno();
-    };
-    // SAFETY: The caller promises that `h` is valid for writes.
-    unsafe { h.write(hash) };
-    0
-}

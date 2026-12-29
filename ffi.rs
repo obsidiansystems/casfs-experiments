@@ -4,8 +4,7 @@
 
 use crate::{
     node::Node,
-    provider::Provider,
-    store::Store, //
+    provider::Provider, //
 };
 use kernel::{
     bindings,
@@ -48,8 +47,6 @@ impl RequestType {
 #[allow(improper_ctypes)]
 extern "C" {
     pub(crate) fn casfs_helper_provider(fs: *mut Fs) -> *const Provider;
-    pub(crate) fn casfs_helper_blob_store(fs: *mut Fs) -> *const Store;
-    pub(crate) fn casfs_helper_object_store(fs: *mut Fs) -> *const Store;
     pub(crate) fn casfs_helper_node_layout(out: *mut usize);
     pub(crate) fn casfs_helper_check(fs: *mut Fs) -> c_int;
     pub(crate) fn casfs_helper_ready(fs: *mut Fs) -> bool;
@@ -58,20 +55,13 @@ extern "C" {
     pub(crate) static casfs_helper_lookup_rcu: c_uint;
     pub(crate) fn casfs_helper_touch(inode: *mut bindings::inode);
 
-    pub(crate) fn block_signals(old: *mut bindings::sigset_t);
-    pub(crate) fn unblock_signals(old: *mut bindings::sigset_t);
-
-    pub(crate) fn cas_ctrl_xattr_set(
+    pub(crate) fn cas_ctrl_mnt(
         dentry: *mut bindings::dentry,
-        inode: *mut bindings::inode,
-        name: *const c_char,
-        value: *const c_void,
+        node: *mut Node,
+        name: *const u8,
         size: usize,
     ) -> c_int;
     pub(crate) fn cas_new_inode_locked(sb: *mut bindings::super_block) -> *mut bindings::inode;
-
-    pub(crate) static gitfs_objects_dir_inode_operations: bindings::inode_operations;
-    pub(crate) static gitfs_object_dir_inode_operations: bindings::inode_operations;
 
     pub(crate) fn cas_tap_mkdir(dentry: *mut bindings::dentry);
     pub(crate) fn cas_tap_symlink(dentry: *mut bindings::dentry, target: *const c_char);

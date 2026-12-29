@@ -8,14 +8,10 @@
 //! same format, but only the content of blobs.
 
 use crate::{
-    ffi::{
-        self,
-        Fs,
-        RequestType, //
-    },
+    ffi::RequestType,
     hash::Hash,
+    provider::Provider,
     store::{
-        to_errno,
         Scratch,
         Store, //
     },
@@ -28,12 +24,8 @@ use crate::{
         Path, //
     },
 };
-use core::{
-    fmt::Write,
-    mem::ManuallyDrop, //
-};
+use core::fmt::Write;
 use kernel::{
-    bindings,
     page::PAGE_SIZE,
     prelude::*,
     str::Formatter,
@@ -41,7 +33,7 @@ use kernel::{
 };
 
 /// Writes a blob to `out` as Git stores it. Returns the size of that.
-fn export(blob: &Path, out: &OwnedFile) -> Result<i64> {
+pub(crate) fn export(blob: &Path, out: &OwnedFile) -> Result<i64> {
     let blob = blob.open()?;
     // Git reads the file right away, so compressing it would only take time.
     let mut deflate = Deflate::new(0)?;
@@ -71,19 +63,24 @@ fn export(blob: &Path, out: &OwnedFile) -> Result<i64> {
     }
 }
 
+/// Returns the size of the file that [`export`] makes from a blob with `size` bytes.
+pub(crate) fn exported_size(size: u64) -> u64 {
+    /// The most that zlib puts into one block without compression.
+    const BLOCK_SIZE: u64 = 65535;
+
+    let digits = size.checked_ilog10().map_or(1, |n| u64::from(n) + 1);
+    let len = size.saturating_add(b"blob \0".len() as u64 + digits);
+    // Each block has a header, and there is one at the start and a checksum at the end.
+    len.saturating_add(2 + len.div_ceil(BLOCK_SIZE) * 5 + 4)
+}
+
 /// Puts a file that Git wrote into the store. `hash` is what Git named it.
-fn import(fs: *mut Fs, path: &Path, hash: &Hash) -> Result {
+pub(crate) fn import(provider: &Provider, path: &Path, hash: &Hash) -> Result {
     let mut reader = Reader::open(path, true)?;
     let mut start = [0; 2];
     reader.read_exact(&mut start)?;
 
-    // SAFETY: `fs` is valid.
-    let (blobs, objects) = unsafe {
-        (
-            &*ffi::casfs_helper_blob_store(fs),
-            &*ffi::casfs_helper_object_store(fs),
-        )
-    };
+    let (blobs, objects) = (provider.cache().blobs(), provider.cache().objects());
     let kind = match &start {
         b"bl" => {
             import_blob(blobs, &mut reader, hash)?;
@@ -101,8 +98,7 @@ fn import(fs: *mut Fs, path: &Path, hash: &Hash) -> Result {
         _ => return Err(EINVAL),
     };
 
-    // SAFETY: The arguments are valid.
-    unsafe { (*ffi::casfs_helper_provider(fs)).report_new(hash, kind) };
+    provider.report_new(hash, kind);
     Ok(())
 }
 
@@ -145,35 +141,4 @@ fn import_as_is(store: &Store, path: &Path, hash: &Hash) -> Result {
     }
     to.close()?;
     scratch.commit(hash)
-}
-
-// The rest is what the C code uses; `ctrl/git/ctrl.h` declares it.
-
-/// # Safety
-///
-/// `blob` must be the path of a file, and `out` must be a file that is open for writing.
-#[no_mangle]
-unsafe extern "C" fn cas_git_export(blob: *const Path, out: *mut bindings::file) -> i64 {
-    // SAFETY: The caller promises that this is an open file, and it is not closed here.
-    let out = ManuallyDrop::new(unsafe { OwnedFile::from_raw(out) });
-    // SAFETY: The caller promises that this is the path of a file.
-    match export(unsafe { &*blob }, &out) {
-        Ok(size) => size,
-        Err(e) => {
-            pr_err!("failed to make a git object: {e:?}\n");
-            i64::from(e.to_errno())
-        }
-    }
-}
-
-/// # Safety
-///
-/// `fs` and `hash` must be valid, and `path` must be the path of a file.
-#[no_mangle]
-unsafe extern "C" fn cas_git_import(fs: *mut Fs, path: *const Path, hash: *const Hash) -> c_int {
-    // SAFETY: The caller promises this.
-    to_errno(
-        unsafe { import(fs, &*path, &*hash) }
-            .inspect_err(|e| pr_err!("failed to store a git object: {e:?}\n")),
-    )
 }

@@ -27,7 +27,6 @@ static inline int cas_hash_cmp(const struct cas_hash *h1,
 	return memcmp(h1->bytes, h2->bytes, CASFS_HASH_LEN);
 }
 
-extern int cas_hash_from_hex(const char *hex, int len, struct cas_hash *h);
 
 
 

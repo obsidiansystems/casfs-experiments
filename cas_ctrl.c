@@ -9,7 +9,6 @@
 #include "cas_ctrl.h"
 #include "casfs.h"
 #include "ctrl/inode.h"
-#include "ctrl/git/inode.h"
 
 /* Sub module directories */
 #define CASFS_TAP_DIR "tap"
@@ -105,7 +104,7 @@ out_err:
 	return rc;
 }
 
-static int cas_ctrl_mnt(struct dentry *dir, struct cas_node *node,
+int cas_ctrl_mnt(struct dentry *dir, struct cas_node *node,
 			const char *name, size_t size)
 {
 	int rc = 0;
@@ -125,34 +124,4 @@ static int cas_ctrl_mnt(struct dentry *dir, struct cas_node *node,
 out_dput:
 	dput(ctrl_dir); /* Drops lookup reference */
 	return rc;
-}
-
-int cas_ctrl_xattr_set(struct dentry *dentry, struct inode *inode,
-		       const char *name, const void *buffer, size_t size)
-{
-	int i = 0;
-	const char *input = (const char *)buffer;
-	const char *dir = 0;
-	struct cas_node *node = INODE_TO_CAS(inode);
-
-	/* Input is in the form of type:dir_name parse here */
-	for (; i < size; i++) {
-		if (input[i] == ':')
-			break;
-	}
-
-	/* Check that delim was found and at least one character follows it */
-	if (i >= (size - 1))
-		return -EINVAL;
-
-	dir = &input[i + 1];
-	size -= (i + 1);
-
-	if (strncmp(input, CAS_CTRL_TYPE_CONTROL_NAME, i) == 0)
-		return cas_ctrl_mnt(dentry, node, dir, size);
-
-	if (strncmp(input, CAS_CTRL_TYPE_GIT_OBJ_NAME, i) == 0)
-		return create_git_object_dir_locked(dentry, dir, size);
-
-	return -EINVAL;
 }

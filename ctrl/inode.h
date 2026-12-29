@@ -11,10 +11,6 @@
 
 extern int ctrl_mkdir(struct inode *dir, struct dentry *dentry,
 		      enum cas_ctrl_type type);
-extern int ctrl_create_with_stat(struct inode *dir, struct dentry *dentry,
-				 enum cas_ctrl_type type,
-				 struct cas_stat_info *stat);
-
 extern struct inode *cas_ctrl_iget(struct super_block *sb,
 				   const struct inode *dir, umode_t mode,
 				   enum cas_ctrl_type type);

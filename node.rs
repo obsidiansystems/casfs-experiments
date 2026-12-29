@@ -460,6 +460,12 @@ impl<'a> Locked<'a> {
         }
     }
 
+    /// Makes the content the object with the hash, as it is stored.
+    pub(crate) fn set_object(&mut self) {
+        // SAFETY: This is valid, and is read at any time.
+        unsafe { (&raw mut (*self.0.data()).backend).write_volatile(BACKEND_OBJECT) };
+    }
+
     pub(crate) fn set_kind(&mut self, kind: ObjectType) {
         // SAFETY: This is valid. Whoever reads it at the same time gets one of both.
         unsafe { (&raw mut (*self.0.data()).kind).write_volatile(kind) };

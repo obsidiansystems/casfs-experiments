@@ -48,7 +48,7 @@ fn as_owner_of<T>(dir: &Dentry, f: impl FnOnce() -> Result<T>) -> Result<T> {
 }
 
 /// Makes a `struct qstr`. The caller must not use it for longer than `name`.
-fn qstr(name: &[u8]) -> bindings::qstr {
+pub(crate) fn qstr(name: &[u8]) -> bindings::qstr {
     bindings::qstr {
         __bindgen_anon_1: bindings::qstr__bindgen_ty_1 {
             __bindgen_anon_1: bindings::qstr__bindgen_ty_1__bindgen_ty_1 {

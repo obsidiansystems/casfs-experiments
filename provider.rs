@@ -15,10 +15,7 @@ use crate::{
         message,
         Remote, //
     },
-    store::{
-        to_errno,
-        write_path, //
-    },
+    store::to_errno,
     vfs::Path, //
 };
 use kernel::{
@@ -37,12 +34,10 @@ pub(crate) struct Provider {
 /// The longest identifier of a file that does not have a hash.
 pub(crate) const MAX_ARI_LEN: usize = 4096;
 
-/// `struct cas_stat_info`
-#[repr(C)]
-struct StatInfo {
-    size: u64,
-    mode: u32,
-    kind: RequestType,
+/// What is known about an object without getting it.
+pub(crate) struct StatInfo {
+    pub(crate) size: u64,
+    pub(crate) kind: RequestType,
 }
 
 /// Replaces errors that would be confusing for whoever uses a file.
@@ -159,10 +154,9 @@ impl Provider {
     }
 
     /// Returns what is known about an object, without getting it.
-    fn stat(&self, hash: &Hash) -> Result<StatInfo> {
-        let info = |size, mode, is_blob| StatInfo {
+    pub(crate) fn stat(&self, hash: &Hash) -> Result<StatInfo> {
+        let info = |size, is_blob| StatInfo {
             size,
-            mode,
             kind: if is_blob {
                 RequestType::BLOB
             } else {
@@ -173,8 +167,8 @@ impl Provider {
             (Err(e), Some(remote)) if e == ENOENT => remote
                 .status()
                 .and_then(|()| remote.request(message::FETCH_STAT, hash.as_bytes(), hash))
-                .map(|answer| info(answer.size, answer.mode, answer.is_blob)),
-            (result, _) => result.map(|(path, is_blob)| info(path.size(), path.mode(), is_blob)),
+                .map(|answer| info(answer.size, answer.is_blob)),
+            (result, _) => result.map(|(path, is_blob)| info(path.size(), is_blob)),
         }
         .map_err(hide_details)
     }
@@ -246,30 +240,4 @@ unsafe extern "C" fn cas_provider_destroy(provider: *mut Provider) {
 unsafe extern "C" fn cas_provider_check(provider: *const Provider) -> c_int {
     // SAFETY: The caller promises that `provider` is valid.
     to_errno(unsafe { (*provider).status() })
-}
-
-/// # Safety
-///
-/// `provider` and `hash` must be valid, and `path` must be valid for writes.
-#[no_mangle]
-unsafe extern "C" fn cas_provider_get_blob_path(
-    provider: *const Provider,
-    hash: *const Hash,
-    path: *mut bindings::path,
-) -> c_int {
-    // SAFETY: The caller promises this.
-    unsafe { write_path((*provider).blob(&*hash), path) }
-}
-
-/// # Safety
-///
-/// `provider` and `hash` must be valid, and `stat` must be valid for writes.
-#[no_mangle]
-unsafe extern "C" fn cas_provider_query_stat(
-    provider: *const Provider,
-    hash: *const Hash,
-    stat: *mut StatInfo,
-) -> c_int {
-    // SAFETY: The caller promises this.
-    to_errno(unsafe { (*provider).stat(&*hash).map(|info| stat.write(info)) })
 }

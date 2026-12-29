@@ -33,7 +33,6 @@ root_objs := \
 	fs.o \
 	helpers.o \
 	kcasfs.o \
-	signal.o \
 	sysfs.o
 
 ctrl_objs := 	$(addprefix ctrl/, \
@@ -47,11 +46,7 @@ tap_objs  :=	$(addprefix ctrl/tap/, \
 		inode.o \
 		)
 
-git_objs  :=	$(addprefix ctrl/git/, \
-		objects.o \
-		)
-
-casfs-y := $(root_objs) $(ctrl_objs) $(tap_objs) $(git_objs)
+casfs-y := $(root_objs) $(ctrl_objs) $(tap_objs)
 
 .PHONY: all ko reload checkpatch-diff checkpatch-head checkpatch-all \
         version api apitests install install-hooks clean
