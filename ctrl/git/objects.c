@@ -242,7 +242,7 @@ static int gitfs_object_dir_lookup_blocked(struct inode *dir,
 		return rc;
 
 	/* Check if known object/blob via provider */
-	rc = cas_provider_query_stat(&fs->provider, &hash, &stat);
+	rc = cas_provider_query_stat(fs->provider, &hash, &stat);
 	if (rc != 0)
 		return rc;
 
@@ -349,7 +349,7 @@ static int gitfs_object_file_open(struct inode *inode, struct file *file)
 
 	// We are only dealing with blobs so we use cas_provider_get_blob_path which
 	// will download the blob from the provider as needed
-	rc = cas_provider_get_blob_path(&fs->provider, &node->hash,
+	rc = cas_provider_get_blob_path(fs->provider, &node->hash,
 					&backend_path);
 	if (rc != 0) {
 		cas_unlock_node(inode);

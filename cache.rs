@@ -7,8 +7,6 @@
 use crate::{
     hash::Hash,
     store::{
-        to_errno,
-        write_path,
         ScratchDir,
         Store, //
     },
@@ -23,7 +21,7 @@ use kernel::{
 };
 
 /// `struct cas_cache`
-struct Cache {
+pub(crate) struct Cache {
     /// The content of files.
     blobs: Store,
     /// Trees and commits, compressed as Git does.
@@ -51,11 +49,16 @@ impl Cache {
         Ok(this)
     }
 
-    /// Checks whether there is a tree with the sizes of its entries.
-    fn query_tree(&self, hash: &Hash) -> Result {
-        self.objects.path(hash)?;
-        self.objects.sizes_path(hash)?;
-        Ok(())
+    pub(crate) fn blobs(&self) -> &Store {
+        &self.blobs
+    }
+
+    pub(crate) fn objects(&self) -> &Store {
+        &self.objects
+    }
+
+    pub(crate) fn aris(&self) -> &Store {
+        &self.aris
     }
 }
 
@@ -108,15 +111,6 @@ unsafe extern "C" fn cas_cache_objects(cache: *const Cache) -> *const Store {
 ///
 /// `cache` must be valid.
 #[no_mangle]
-unsafe extern "C" fn cas_cache_aris(cache: *const Cache) -> *const Store {
-    // SAFETY: The caller promises that `cache` is valid.
-    unsafe { &(*cache).aris }
-}
-
-/// # Safety
-///
-/// `cache` must be valid.
-#[no_mangle]
 unsafe extern "C" fn cas_cache_root(cache: *const Cache) -> *const bindings::path {
     // SAFETY: The caller promises that `cache` is valid.
     unsafe { (*cache).root.as_ptr() }
@@ -129,88 +123,4 @@ unsafe extern "C" fn cas_cache_root(cache: *const Cache) -> *const bindings::pat
 unsafe extern "C" fn cas_cache_scratch_name(cache: *const Cache) -> *const c_char {
     // SAFETY: The caller promises that `cache` is valid.
     unsafe { (*cache).scratch_name.as_char_ptr() }
-}
-
-/// # Safety
-///
-/// `cache` and `hash` must be valid, and `buf` and `size` must be valid for writes. The caller has
-/// to free the buffer with `kfree()`.
-#[no_mangle]
-unsafe extern "C" fn cas_cache_get_blob_bytes(
-    cache: *const Cache,
-    hash: *const Hash,
-    buf: *mut *mut u8,
-    size: *mut isize,
-) -> c_int {
-    // SAFETY: The caller promises that `cache` and `hash` are valid.
-    let data = unsafe { (*cache).blobs.path(&*hash) }
-        .and_then(|path| path.open())
-        .and_then(|file| file.read_all());
-    to_errno(data.map(|data| {
-        let (ptr, len, _) = data.into_raw_parts();
-        // SAFETY: The caller promises that these are valid for writes.
-        unsafe {
-            // There is no memory to free for an empty vector.
-            buf.write(if len == 0 { core::ptr::null_mut() } else { ptr });
-            size.write(len as isize);
-        }
-    }))
-}
-
-/// # Safety
-///
-/// `cache` and `hash` must be valid, and `size` must be valid for writes.
-#[no_mangle]
-unsafe extern "C" fn cas_cache_blob_size(
-    cache: *const Cache,
-    hash: *const Hash,
-    size: *mut isize,
-) -> c_int {
-    // SAFETY: The caller promises that these are valid.
-    to_errno(unsafe {
-        (*cache)
-            .blobs
-            .path(&*hash)
-            .map(|path| size.write(path.size() as isize))
-    })
-}
-
-/// # Safety
-///
-/// `cache` and `hash` must be valid.
-#[no_mangle]
-unsafe extern "C" fn cas_cache_query_object(cache: *const Cache, hash: *const Hash) -> c_int {
-    // SAFETY: The caller promises that these are valid.
-    to_errno(unsafe { (*cache).objects.path(&*hash).map(drop) })
-}
-
-/// # Safety
-///
-/// `cache` and `hash` must be valid.
-#[no_mangle]
-unsafe extern "C" fn cas_cache_query_blob(cache: *const Cache, hash: *const Hash) -> c_int {
-    // SAFETY: The caller promises that these are valid.
-    to_errno(unsafe { (*cache).blobs.path(&*hash).map(drop) })
-}
-
-/// # Safety
-///
-/// `cache` and `hash` must be valid.
-#[no_mangle]
-unsafe extern "C" fn cas_cache_query_tree(cache: *const Cache, hash: *const Hash) -> c_int {
-    // SAFETY: The caller promises that these are valid.
-    to_errno(unsafe { (*cache).query_tree(&*hash) })
-}
-
-/// # Safety
-///
-/// `cache` and `hash` must be valid, and `path` must be valid for writes.
-#[no_mangle]
-unsafe extern "C" fn cas_cache_get_meta_tree_path(
-    cache: *const Cache,
-    hash: *const Hash,
-    path: *mut bindings::path,
-) -> c_int {
-    // SAFETY: The caller promises that these are valid.
-    unsafe { write_path((*cache).objects.sizes_path(&*hash), path) }
 }

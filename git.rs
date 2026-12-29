@@ -10,7 +10,8 @@
 use crate::{
     ffi::{
         self,
-        Fs, //
+        Fs,
+        RequestType, //
     },
     hash::Hash,
     store::{
@@ -86,22 +87,22 @@ fn import(fs: *mut Fs, path: &Path, hash: &Hash) -> Result {
     let kind = match &start {
         b"bl" => {
             import_blob(blobs, &mut reader, hash)?;
-            ffi::REQUEST_BLOB
+            RequestType::BLOB
         }
         b"tr" => {
             import_as_is(objects, path, hash)?;
-            ffi::REQUEST_TREE
+            RequestType::TREE
         }
         // "commit" and "tag"
         b"co" | b"ta" => {
             import_as_is(objects, path, hash)?;
-            ffi::REQUEST_OBJECT
+            RequestType::OBJECT
         }
         _ => return Err(EINVAL),
     };
 
     // SAFETY: The arguments are valid.
-    unsafe { ffi::cas_provider_queue_new_object(ffi::casfs_helper_provider(fs), hash, kind) };
+    unsafe { (*ffi::casfs_helper_provider(fs)).report_new(hash, kind) };
     Ok(())
 }
 

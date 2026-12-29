@@ -36,7 +36,7 @@ static ssize_t upstream_status_show(struct cas_fs *fs, char *buf)
 	if (fs->is_local)
 		return sysfs_emit(buf, "local (0)\n");
 
-	status = cas_provider_check(&fs->provider);
+	status = cas_provider_check(fs->provider);
 	if (status == 0)
 		return sysfs_emit(buf, "connected (0)\n");
 

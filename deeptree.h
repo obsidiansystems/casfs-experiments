@@ -24,7 +24,7 @@ struct cas_deep_entry {
  *      ..
  *    - cas_deeptree_destroy
  */
-struct cas_deeptree *cas_deeptree_open(struct cas_provider *provider,
+struct cas_deeptree *cas_deeptree_open(const struct cas_provider *provider,
 				       const struct cas_hash *deep_tree_hash);
 int cas_deeptree_next_entry(struct cas_deeptree *f, struct cas_deep_entry *e);
 void cas_deeptree_destroy(struct cas_deeptree *f);

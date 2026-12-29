@@ -21,12 +21,12 @@ static inline struct cas_hash *cas_blob_hash(struct cas_blob *blob)
 	return &node->hash;
 }
 
-static inline struct cas_provider *cas_blob_provider(struct cas_blob *blob)
+static inline const struct cas_provider *cas_blob_provider(struct cas_blob *blob)
 {
 	struct cas_node *node = container_of(blob, struct cas_node, blob);
 	struct cas_fs *fs = SB_TO_FS(CAS_TO_INODE(node)->i_sb);
 
-	return &fs->provider;
+	return fs->provider;
 }
 
 static inline enum cas_req_obj_type cas_blob_backend_type(struct cas_blob *blob)
@@ -97,7 +97,7 @@ static inline void cas_blob_path_set(struct cas_blob *blob,
 static inline int cas_blob_provider_path(struct cas_blob *blob,
 					 struct path *path)
 {
-	struct cas_provider *provider = cas_blob_provider(blob);
+	const struct cas_provider *provider = cas_blob_provider(blob);
 	struct cas_node *node = container_of(blob, struct cas_node, blob);
 
 	if (node->backend_type == cas_type_ari)

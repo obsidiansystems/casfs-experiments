@@ -38,23 +38,7 @@ void cas_cache_destroy(struct cas_cache *cache);
 
 const struct cas_store *cas_cache_blobs(const struct cas_cache *cache);
 const struct cas_store *cas_cache_objects(const struct cas_cache *cache);
-const struct cas_store *cas_cache_aris(const struct cas_cache *cache);
 const struct path *cas_cache_root(const struct cas_cache *cache);
 const char *cas_cache_scratch_name(const struct cas_cache *cache);
 
-/* The buffer has to be freed with kfree(). */
-int cas_cache_get_blob_bytes(const struct cas_cache *cache,
-			     const struct cas_hash *hash, void **read_buf,
-			     ssize_t *file_size);
-int cas_cache_blob_size(const struct cas_cache *cache,
-			const struct cas_hash *hash, ssize_t *size);
-int cas_cache_query_object(const struct cas_cache *cache,
-			   const struct cas_hash *hash);
-int cas_cache_query_tree(const struct cas_cache *cache,
-			 const struct cas_hash *hash);
-int cas_cache_query_blob(const struct cas_cache *cache,
-			 const struct cas_hash *hash);
-int cas_cache_get_meta_tree_path(const struct cas_cache *cache,
-				 const struct cas_hash *hash,
-				 struct path *path);
 #endif /*_CACHE_H_*/

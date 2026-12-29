@@ -432,7 +432,7 @@ int cas_open(struct inode *inode, struct file *file)
 	cas_tap_open(file, is_read_only);
 
 	if (!cas_node_is_dirty(node))
-		cas_provider_queue_notify_use(&fs->provider, &node->hash);
+		cas_provider_queue_notify_use(fs->provider, &node->hash);
 
 	cas_unlock_node(inode);
 	return 0;
@@ -878,7 +878,7 @@ int cas_file_snapshot(struct cas_node *node)
 		goto out_unlock;
 
 	cas_file_set_hash(node, &hash, verified_size);
-	cas_provider_queue_new_object(&fs->provider, &hash, cas_type_blob);
+	cas_provider_queue_new_object(fs->provider, &hash, cas_type_blob);
 
 out_unlock:
 	cas_unlock_node(inode);

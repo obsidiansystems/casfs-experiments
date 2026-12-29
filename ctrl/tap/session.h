@@ -5,6 +5,7 @@
 #ifndef _INC_TAP_SESSION_H
 #define _INC_TAP_SESSION_H
 #include <linux/dcache.h>
+#include <linux/poll.h>
 #include <linux/hashtable.h>
 
 #include "tap.h"

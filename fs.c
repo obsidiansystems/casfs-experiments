@@ -369,12 +369,13 @@ int cas_fill_super(struct super_block *sb, struct fs_context *fc)
 		fs->debugfs_root = NULL;
 	}
 
-	err = cas_provider_init(&fs->provider, &fs->sysfs, fs->cache,
-				fs->cache_socket_str, fs->fetch_timeout,
-				fs->debugfs_root, fs->instance_ida);
-
-	if (unlikely(err))
-		goto out_destroy_provider;
+	fs->provider = cas_provider_create(fs->cache, &fs->sysfs,
+					   fs->cache_socket_str,
+					   fs->fetch_timeout, fs->debugfs_root);
+	if (IS_ERR(fs->provider)) {
+		err = PTR_ERR(fs->provider);
+		goto out_destroy_sysfs;
+	}
 
 	snprintf(fs->cache_name, sizeof(fs->cache_name), "casfs_node_%d",
 		 fs->instance_ida);
@@ -416,10 +417,6 @@ int cas_fill_super(struct super_block *sb, struct fs_context *fc)
 		goto out_destroy_root;
 	}
 
-	err = cas_provider_start(&fs->provider);
-	if (unlikely(err))
-		goto out_destroy_root;
-
 	fs->ready = true;
 	return 0;
 
@@ -432,7 +429,7 @@ out_destroy_ctrl:
 out_destroy_node_cache:
 	kmem_cache_destroy(fs->node_cache);
 out_destroy_provider:
-	cas_provider_destroy(&fs->provider);
+	cas_provider_destroy(fs->provider);
 out_destroy_sysfs:
 	casfs_sysfs_unregister(&fs->sysfs);
 out_destroy_cache:
@@ -479,7 +476,7 @@ void cas_put_super(struct super_block *sb)
 
 	fs->ready = false;
 
-	cas_provider_destroy(&fs->provider);
+	cas_provider_destroy(fs->provider);
 
 	cas_cache_destroy(fs->cache);
 
@@ -538,7 +535,7 @@ int cas_fs_new_blob(struct cas_fs *fs, const struct cas_hash *hash,
 				      len);
 
 	if (likely(!err))
-		cas_provider_queue_new_object(&fs->provider, hash,
+		cas_provider_queue_new_object(fs->provider, hash,
 					      cas_type_blob);
 
 	return err;

@@ -39,7 +39,6 @@ root_objs := \
 	helpers.o \
 	kcasfs.o \
 	node.o \
-	provider.o \
 	signal.o \
 	sysfs.o
 

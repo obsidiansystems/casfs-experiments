@@ -82,7 +82,7 @@ impl Hash {
     }
 
     /// Hashes `data` as it is.
-    fn of_bytes(data: &[u8]) -> Self {
+    pub(crate) fn of_bytes(data: &[u8]) -> Self {
         Self {
             bytes: sha1::digest(data),
         }
@@ -221,17 +221,6 @@ unsafe extern "C" fn cas_hash_fill_hex(h: *const Hash, buf: *mut u8) {
         buf.cast::<[u8; HEX_LEN]>().write(hex);
         buf.add(HEX_LEN).write(0);
     }
-}
-
-/// # Safety
-///
-/// `buf` must be valid for reads of `len` bytes, and `h` must be valid for writes.
-#[no_mangle]
-unsafe extern "C" fn cas_hash_bytes(buf: *const u8, len: usize, h: *mut Hash) {
-    // SAFETY: The caller promises that `buf` is valid for reads of `len` bytes.
-    let data = unsafe { core::slice::from_raw_parts(buf, len) };
-    // SAFETY: The caller promises that `h` is valid for writes.
-    unsafe { h.write(Hash::of_bytes(data)) };
 }
 
 /// # Safety

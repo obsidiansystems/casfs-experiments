@@ -5,19 +5,13 @@
 //! Deep trees, which describe several levels of directories in one object.
 
 use crate::{
-    ffi::{
-        self,
-        Provider, //
-    },
     hash::Hash,
     object::ObjectType,
-    stream::Reader,
-    vfs::Path, //
+    provider::Provider,
+    stream::Reader, //
 };
-use core::mem::MaybeUninit;
 use kernel::{
     bindings,
-    error::to_result,
     prelude::*, //
 };
 
@@ -35,18 +29,7 @@ struct DeepTree(Reader);
 
 impl DeepTree {
     fn open(provider: &Provider, hash: &Hash) -> Result<Self> {
-        let provider = core::ptr::from_ref(provider).cast_mut();
-        let mut kind = 0;
-        // SAFETY: The arguments are valid.
-        to_result(unsafe { ffi::cas_provider_query(provider, hash, &mut kind) })?;
-
-        let mut path = MaybeUninit::uninit();
-        // SAFETY: The arguments are valid.
-        to_result(unsafe { ffi::cas_provider_path(provider, kind, hash, path.as_mut_ptr()) })?;
-        // SAFETY: On success, the function sets the path and passes on a reference to it.
-        let path = unsafe { Path::from_raw(path.assume_init()) };
-
-        let mut reader = Reader::open(&path, true)?;
+        let mut reader = Reader::open(&provider.object_or_blob(hash)?, true)?;
         reader.read_header(b"deeptree")?;
         Ok(Self(reader))
     }
@@ -67,7 +50,7 @@ impl DeepTree {
 /// `provider` and `hash` must be valid.
 #[no_mangle]
 unsafe extern "C" fn cas_deeptree_open(
-    provider: *mut Provider,
+    provider: *const Provider,
     hash: *const Hash,
 ) -> *mut DeepTree {
     // SAFETY: The caller promises that the pointers are valid.

@@ -11,7 +11,8 @@ use crate::{
         self,
         DirIndexEntry,
         Fs,
-        Node, //
+        Node,
+        RequestType, //
     },
     hash::Hash,
     object::ObjectType,
@@ -20,8 +21,7 @@ use crate::{
         parse,
         Reader,
         Writer, //
-    },
-    vfs::Path, //
+    }, //
 };
 use core::{
     fmt::Write,
@@ -54,23 +54,8 @@ struct Tree {
 impl Tree {
     fn open(fs: &Fs, hash: &Hash) -> Result<Self> {
         // SAFETY: `fs` is valid.
-        let provider = unsafe { ffi::casfs_helper_provider(core::ptr::from_ref(fs).cast_mut()) };
-        // SAFETY: The arguments are valid.
-        to_result(unsafe { ffi::cas_provider_query_tree(provider, hash) })?;
-
-        let mut path = MaybeUninit::uninit();
-        let mut sizes_path = MaybeUninit::uninit();
-        // SAFETY: The arguments are valid.
-        to_result(unsafe {
-            ffi::cas_provider_tree_paths(provider, hash, path.as_mut_ptr(), sizes_path.as_mut_ptr())
-        })?;
-        // SAFETY: On success, the function sets both paths and passes on references to them.
-        let (path, sizes_path) = unsafe {
-            (
-                Path::from_raw(path.assume_init()),
-                Path::from_raw(sizes_path.assume_init()),
-            )
-        };
+        let provider = unsafe { &*ffi::casfs_helper_provider(core::ptr::from_ref(fs).cast_mut()) };
+        let (path, sizes_path) = provider.tree(hash)?;
 
         let mut git = Reader::open(&path, true)?;
         let sizes = Reader::open(&sizes_path, false)?;
@@ -207,13 +192,7 @@ unsafe fn store(fs: &Fs, dir: *mut Node, old_hash: &Hash) -> Result<Option<(Hash
     git.commit()?;
 
     // SAFETY: The arguments are valid.
-    unsafe {
-        ffi::cas_provider_queue_new_object(
-            ffi::casfs_helper_provider(fs),
-            &hash,
-            ffi::REQUEST_OBJECT,
-        )
-    };
+    unsafe { (*ffi::casfs_helper_provider(fs)).report_new(&hash, RequestType::OBJECT) };
     Ok(Some((hash, len)))
 }
 

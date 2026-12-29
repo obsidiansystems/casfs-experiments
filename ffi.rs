@@ -5,6 +5,7 @@
 use crate::{
     hash::Hash,
     object::ObjectType,
+    provider::Provider,
     store::Store, //
 };
 use kernel::{
@@ -24,12 +25,12 @@ macro_rules! opaque {
 }
 
 opaque! {
+    /// `struct casfs_sysfs`, the directory of a mount in sysfs.
+    Sysfs;
     /// `struct cas_fs`, a mounted file system.
     Fs;
     /// `struct cas_node`, an inode.
     Node;
-    /// `struct cas_provider`, which gets objects that are not in the cache.
-    Provider;
 }
 
 /// `struct cas_rb_node`, an entry of a directory.
@@ -43,22 +44,23 @@ pub(crate) struct DirIndexEntry {
 }
 
 /// `enum cas_req_obj_type`
-pub(crate) type RequestType = c_uint;
+///
+/// This is not a Rust `enum`, because the values come from C.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RequestType(c_uint);
 
-/// `cas_type_blob`
-pub(crate) const REQUEST_BLOB: RequestType = 0;
-
-/// `cas_type_tree`
-pub(crate) const REQUEST_TREE: RequestType = 1;
-
-/// `cas_type_object`
-pub(crate) const REQUEST_OBJECT: RequestType = 2;
+impl RequestType {
+    pub(crate) const BLOB: Self = Self(0);
+    pub(crate) const TREE: Self = Self(1);
+    pub(crate) const OBJECT: Self = Self(2);
+}
 
 // Some structs of the kernel contain empty structs, depending on its configuration. Only pointers to
 // them are passed here.
 #[allow(improper_ctypes)]
 extern "C" {
-    pub(crate) fn casfs_helper_provider(fs: *mut Fs) -> *mut Provider;
+    pub(crate) fn casfs_helper_provider(fs: *mut Fs) -> *const Provider;
     pub(crate) fn casfs_helper_blob_store(fs: *mut Fs) -> *const Store;
     pub(crate) fn casfs_helper_object_store(fs: *mut Fs) -> *const Store;
     pub(crate) fn casfs_helper_first_entry(dir: *mut Node) -> *mut DirIndexEntry;
@@ -68,27 +70,5 @@ extern "C" {
 
     pub(crate) fn cas_snapshot_node(node: *mut Node, hash: *mut Hash, size: *mut u64) -> c_int;
 
-    pub(crate) fn cas_provider_query(
-        provider: *mut Provider,
-        hash: *const Hash,
-        kind: *mut RequestType,
-    ) -> c_int;
-    pub(crate) fn cas_provider_path(
-        provider: *mut Provider,
-        kind: RequestType,
-        hash: *const Hash,
-        path: *mut bindings::path,
-    ) -> c_int;
-    pub(crate) fn cas_provider_query_tree(provider: *mut Provider, hash: *const Hash) -> c_int;
-    pub(crate) fn cas_provider_tree_paths(
-        provider: *mut Provider,
-        hash: *const Hash,
-        path: *mut bindings::path,
-        meta_path: *mut bindings::path,
-    ) -> c_int;
-    pub(crate) fn cas_provider_queue_new_object(
-        provider: *mut Provider,
-        hash: *const Hash,
-        kind: RequestType,
-    );
+    pub(crate) fn casfs_sysfs_notify_upstream_status(sysfs: *mut Sysfs);
 }

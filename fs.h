@@ -43,7 +43,7 @@ struct cas_fs {
 	char *init_hash_hex;
 	struct cas_cache *cache;
 	bool is_local;
-	struct cas_provider provider;
+	struct cas_provider *provider;
 	struct dentry *debugfs_root;
 	struct casfs_sysfs sysfs;
 
@@ -63,7 +63,7 @@ static inline int cas_fs_check(struct cas_fs *fs)
 	if (fs->is_local)
 		return 0;
 
-	return cas_provider_check(&fs->provider);
+	return cas_provider_check(fs->provider);
 }
 static inline struct cas_fs *SB_TO_FS(struct super_block *sb)
 {

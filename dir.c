@@ -693,7 +693,7 @@ int cas_dir_set_deeptree(struct dentry *dentry,
 		top = head.next;
 		cur = list_entry(top, struct deeptree_item, list);
 
-		df = cas_deeptree_open(&fs->provider, &cur->hash);
+		df = cas_deeptree_open(fs->provider, &cur->hash);
 
 		if (IS_ERR(df)) {
 			err = PTR_ERR(df);

@@ -158,14 +158,6 @@ unsafe impl Send for Path {}
 unsafe impl Sync for Path {}
 
 impl Path {
-    /// # Safety
-    ///
-    /// The caller must own a reference to `path`, which it passes on. Its dentry must be positive.
-    pub(crate) unsafe fn from_raw(path: bindings::path) -> Self {
-        // INVARIANT: The caller promises this.
-        Self(path)
-    }
-
     /// Passes on the reference to the caller.
     pub(crate) fn into_raw(self) -> bindings::path {
         core::mem::ManuallyDrop::new(self).0
@@ -208,7 +200,7 @@ impl Path {
         Self(bindings::path { mnt, dentry })
     }
 
-    fn mode(&self) -> u32 {
+    pub(crate) fn mode(&self) -> u32 {
         // SAFETY: By the type invariant there is an inode.
         u32::from(unsafe { (*self.dentry().inode()).i_mode })
     }

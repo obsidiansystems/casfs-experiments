@@ -23,7 +23,7 @@ int cas_load_symlink(struct inode *inode)
 	ssize_t size;
 	char *buf, *link;
 
-	err = cas_provider_get_blob_bytes(&fs->provider, &node->hash,
+	err = cas_provider_get_blob_bytes(fs->provider, &node->hash,
 					  (void **)&buf, &size);
 	if (unlikely(err))
 		return err;
@@ -423,7 +423,7 @@ static int cas_xattr_set_hash(struct dentry *dentry, struct cas_node *node,
 		break;
 	case CAS_TYPE_REG:
 	case CAS_TYPE_REG_EXEC:
-		err = cas_provider_get_blob_size(&fs->provider, &hash, &size);
+		err = cas_provider_get_blob_size(fs->provider, &hash, &size);
 		if (unlikely(err))
 			return err;
 		err = cas_force_file_hash(dentry, &hash, size);

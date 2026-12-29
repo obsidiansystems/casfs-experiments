@@ -8,9 +8,9 @@
 #include "fs.h"
 #include "node.h"
 
-struct cas_provider *casfs_helper_provider(struct cas_fs *fs)
+const struct cas_provider *casfs_helper_provider(struct cas_fs *fs)
 {
-	return &fs->provider;
+	return fs->provider;
 }
 
 const struct cas_store *casfs_helper_blob_store(struct cas_fs *fs)
