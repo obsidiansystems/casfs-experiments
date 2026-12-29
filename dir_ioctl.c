@@ -69,7 +69,7 @@ long cas_dir_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	     rb_node = rb_next(rb_node)) {
 		struct cas_rb_node *n =
 			rb_entry(rb_node, struct cas_rb_node, rb_node);
-		const struct cas_node *child = n->node;
+		struct cas_node *child = n->node;
 		struct cas_hash h, commit_h;
 		u64 file_size = 0;
 		size_t rec_len;
@@ -79,7 +79,6 @@ long cas_dir_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		struct timespec64 ctime;
 		struct timespec64 mtime;
 		u16 flags = 0;
-		unsigned int seq;
 
 		/* Resume cookie check */
 		if (current_idx < args.cookie) {
@@ -145,12 +144,11 @@ long cas_dir_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		entry->ari_len = (__u16)ari_len;
 
 		if (child->type != CAS_TYPE_CTRL) {
-			do {
-				seq = read_seqbegin(&child->hash_lock);
-				h = child->hash;
-				commit_h = child->commit_hash;
-				file_size = i_size_read(&child->inode);
-			} while (read_seqretry(&child->hash_lock, seq));
+			spin_lock(&child->hash_lock);
+			h = child->hash;
+			commit_h = child->commit_hash;
+			file_size = i_size_read(&child->inode);
+			spin_unlock(&child->hash_lock);
 		} else {
 			memset(&h, 0, sizeof(h));
 			memset(&commit_h, 0, sizeof(commit_h));

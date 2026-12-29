@@ -25,7 +25,7 @@ static char *cas_new_rb_key(const char *name, int len,
 }
 
 static struct cas_rb_node *cas_new_rb_node(const char *name, int len,
-					   const struct cas_node *node)
+					   struct cas_node *node)
 {
 	struct cas_rb_node *rb_node;
 

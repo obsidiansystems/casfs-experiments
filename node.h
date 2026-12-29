@@ -139,40 +139,34 @@ struct cas_node {
 	struct inode inode;
 	enum cas_object_type type;
 	struct mutex lock;
-	union {
-		struct { /* cas node */
-			seqlock_t hash_lock; /* Sharing for both hashes */
-			struct cas_hash hash; /* hash */
-			struct cas_hash commit_hash; /* Commit hash*/
-			bool debug;
-			bool is_excluded; /* Excluded from hash calc */
-			bool is_loaded;
-			u8 backend_type;
-			atomic_t dirtiness;
-		};
-		struct cas_ctrl_node cas_ctrl_node;
-	};
-	union {
-		struct { /* directory */
-			struct rb_root entries;
-			/*
-			 * dirtiness represents the number of changes in dir or
-			 * its descendents after the last hash generation.
-			 * Therefore, `dirtiness == 0` means the hash is still valid.
-			 */
-			bool valid_dir_list_hash;
-			struct cas_hash dir_list_hash;
-		};
-		struct { /* regular file */
-			struct cas_blob blob;
-			const char *ari;
-		};
 
-		struct { /* symlink */
-			/* Store link name within cas_node so VFS always calls into casfs for links*/
-			char *link_i;
-		};
-	};
+	/* Only for CAS_TYPE_CTRL, which does not use anything below. */
+	struct cas_ctrl_node cas_ctrl_node;
+
+	spinlock_t hash_lock; /* For both hashes, and the size with them */
+	struct cas_hash hash;
+	struct cas_hash commit_hash;
+	bool debug;
+	bool is_excluded; /* Not part of the hash of the directory */
+	bool is_loaded;
+	u8 backend_type;
+	/*
+	 * The number of changes in a directory or below since its hash was
+	 * computed. The hash is valid if this is 0.
+	 */
+	atomic_t dirtiness;
+
+	/* directory */
+	struct rb_root entries;
+	bool valid_dir_list_hash;
+	struct cas_hash dir_list_hash;
+
+	/* regular file */
+	struct cas_blob blob;
+	const char *ari;
+
+	/* symlink */
+	char *link_i;
 };
 
 extern const struct inode_operations cas_dir_inode_operations;
@@ -202,51 +196,26 @@ static inline void cas_unlock_node(struct inode *inode)
 static inline void cas_set_node_hash(struct cas_node *node,
 				     const struct cas_hash *hash, loff_t size)
 {
-	write_seqlock(&node->hash_lock);
+	spin_lock(&node->hash_lock);
 	node->hash = *hash;
 	i_size_write(CAS_TO_INODE(node), size); /* Do we need lock? */
-	write_sequnlock(&node->hash_lock);
+	spin_unlock(&node->hash_lock);
 }
 
-static inline void cas_get_node_hash(const struct cas_node *node,
+static inline void cas_get_node_hash(struct cas_node *node,
 				     struct cas_hash *hash, loff_t *size)
 {
-	unsigned int seq;
-
-	do {
-		seq = read_seqbegin(&node->hash_lock);
-		*hash = node->hash;
-		*size = i_size_read(&node->inode);
-	} while (read_seqretry(&node->hash_lock, seq));
-}
-static inline void cas_get_node_bin_hash(const struct cas_node *node, char *buf,
-					 uint64_t *size)
-{
-	unsigned int seq;
-
-	do {
-		seq = read_seqbegin(&node->hash_lock);
-		memcpy(buf, &node->hash.bytes, CASFS_HASH_LEN);
-		*size = i_size_read(&node->inode);
-	} while (read_seqretry(&node->hash_lock, seq));
+	spin_lock(&node->hash_lock);
+	*hash = node->hash;
+	*size = i_size_read(&node->inode);
+	spin_unlock(&node->hash_lock);
 }
 static inline void cas_set_node_commit_hash(struct cas_node *node,
 					    const struct cas_hash *hash)
 {
-	write_seqlock(&node->hash_lock);
+	spin_lock(&node->hash_lock);
 	node->commit_hash = *hash;
-	write_sequnlock(&node->hash_lock);
-}
-
-static inline void cas_get_node_commit_hash(const struct cas_node *node,
-					    struct cas_hash *hash)
-{
-	unsigned int seq;
-
-	do {
-		seq = read_seqbegin(&node->hash_lock);
-		*hash = node->commit_hash;
-	} while (read_seqretry(&node->hash_lock, seq));
+	spin_unlock(&node->hash_lock);
 }
 
 static inline bool cas_empty_or_not_loaded(struct dentry *dentry)

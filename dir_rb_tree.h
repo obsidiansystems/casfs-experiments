@@ -23,7 +23,7 @@
 struct cas_rb_node {
 	/* Embedded rb_node to be used by rb_tree funcs. */
 	struct rb_node rb_node;
-	const struct cas_node *node;
+	struct cas_node *node;
 	/* Name of child + a trailing slash if it is a directory. */
 	const char *key;
 	/* The length of the name excluding the trailing slash. */

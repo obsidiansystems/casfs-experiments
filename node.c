@@ -178,7 +178,7 @@ struct inode *cas_new_node(struct super_block *sb, enum cas_object_type type,
 	node->debug = false;
 	node->type = type;
 	node->is_excluded = false;
-	seqlock_init(&node->hash_lock);
+	spin_lock_init(&node->hash_lock);
 	mutex_init(&node->lock);
 	if (cas_type_is_dir(type))
 		lockdep_set_class(&node->lock, &cas_dir_lock_key);
@@ -328,12 +328,11 @@ static int cas_xattr_get_hash_common(struct dentry *dentry,
 			return err;
 	}
 
-	if (binary) {
-		cas_get_node_bin_hash(node, buf, &hash_size);
-	} else {
-		cas_get_node_hash(node, &hash, &hash_size);
+	cas_get_node_hash(node, &hash, &hash_size);
+	if (binary)
+		memcpy(buf, hash.bytes, CASFS_HASH_LEN);
+	else
 		cas_hash_fill_hex(&hash, buf);
-	}
 
 	return binary ?
 		       CASFS_HASH_LEN :
