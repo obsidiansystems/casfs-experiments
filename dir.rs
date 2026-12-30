@@ -226,9 +226,10 @@ fn hash_one(dentry: &Dentry) -> Result {
     let node = unsafe { node_of(dentry.as_ptr()) };
     // Files are hashed with this lock, see `file::snapshot()`.
     let _inode_lock = InodeLock::shared(node);
-    // What changes after this makes it dirty again.
-    let dirtiness = node.dirtiness();
     let mut dir = node.lock();
+    // What changes after this makes it dirty again. Without the lock, another task could subtract
+    // the same number.
+    let dirtiness = dir.dirtiness();
     // SAFETY: This is its dentry.
     unsafe { load(&mut dir, dentry.as_ptr()) }?;
     // This belongs to the barrier in `changed()`.
