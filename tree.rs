@@ -7,12 +7,12 @@
 //! Next to a tree, the store has a file with the sizes of its entries, which Git does not record.
 
 use crate::{
-    ffi::RequestType,
     file,
     hash::Hash,
     node::Locked,
     object::ObjectType,
     provider::Provider,
+    provider::RequestType,
     store::Store,
     stream::{
         parse,
@@ -137,7 +137,7 @@ pub(crate) fn store(dir: &mut Locked<'_>, old_hash: &Hash) -> Result<Option<Hash
     sizes.commit_sizes_of(&hash)?;
     git.commit()?;
 
-    node.provider().report_new(&hash, RequestType::OBJECT);
+    node.provider().report_new(&hash, RequestType::Object);
     Ok(Some(hash))
 }
 

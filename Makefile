@@ -16,37 +16,8 @@ endif # ifeq ($(FIRST_MAKEFILE), $(THIS_MAKEFILE))
 
 KERNEL_RELEASE ?= $(shell uname -r)
 
-# Compiler & Kbuild flags
-KBUILD_CFLAGS += -g -Wall
-ccflags-y     := -std=gnu11 -Wall -Wframe-larger-than=1024 \
-                 -Wno-missing-declarations -Wno-missing-prototypes \
-                 $(call cc-option,-Xassembler --gsframe=no)
-
 obj-m := casfs.o
-
-OBJECT_FILES_NON_STANDARD_casfs.o := y
-
-root_objs := \
-	casfs_main.o \
-	cas_ctrl.o \
-	cas_tap.o \
-	fs.o \
-	helpers.o \
-	kcasfs.o \
-	sysfs.o
-
-ctrl_objs := 	$(addprefix ctrl/, \
-		inode.o \
-		)
-
-tap_objs  :=	$(addprefix ctrl/tap/, \
-		ctrl.o \
-		session.o \
-		tap.o \
-		inode.o \
-		)
-
-casfs-y := $(root_objs) $(ctrl_objs) $(tap_objs)
+casfs-y := casfs_main.o
 
 .PHONY: all ko reload checkpatch-diff checkpatch-head checkpatch-all \
         version api apitests install install-hooks clean
@@ -63,10 +34,8 @@ git-version: version
 		if [[ "$(CASFS_VERSION)" != "`cat git-version 2> /dev/null`" ]]; then echo $(CASFS_VERSION) > git-version; fi; \
 	fi
 
-version.h: version.h.template git-version
-	VERSION=$(CASFS_VERSION) envsubst < version.h.template > version.h
-
-ko: version.h
+# params.rs includes this file.
+ko: git-version
 	$(MAKE) -C /lib/modules/$(KERNEL_RELEASE)/build M=$(CURDIR) modules
 
 reload: ko
@@ -114,4 +83,4 @@ clean:
 	@if [[ -f api/go.mod ]]; then mv api/go.mod api/go.mod.tmp; fi
 	$(MAKE) -C /lib/modules/$(KERNEL_RELEASE)/build M=$(CURDIR) clean
 	@if [[ -f api/go.mod.tmp ]]; then mv api/go.mod.tmp api/go.mod; fi
-	rm -f version.h git-version api/cmd/casfsapi api/tests/*.test
+	rm -f git-version api/cmd/casfsapi api/tests/*.test

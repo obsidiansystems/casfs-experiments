@@ -6,29 +6,35 @@
 
 use crate::{
     cache::Cache,
-    ffi::{
-        RequestType,
-        Sysfs, //
-    },
     hash::Hash,
     remote::{
         message,
         Remote, //
     },
-    store::to_errno,
+    sysfs::Status,
     vfs::Path, //
 };
 use kernel::{
-    bindings,
     prelude::*,
-    str::BStr, //
+    str::BStr,
+    sync::Arc, //
 };
 
-/// `struct cas_provider`
+/// The objects that a mount can use.
 pub(crate) struct Provider {
-    cache: *const Cache,
     /// `None` if the mount only uses its cache.
     remote: Option<Remote>,
+    cache: Cache,
+    status: Arc<Status>,
+}
+
+/// The kinds of objects that the daemon can be told about.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RequestType {
+    Blob,
+    Tree,
+    /// Anything that is stored as Git does, such as a commit.
+    Object,
 }
 
 /// The longest identifier of a file that does not have a hash.
@@ -61,13 +67,21 @@ fn hide_details(e: Error) -> Error {
 }
 
 impl Provider {
-    pub(crate) fn cache(&self) -> &Cache {
-        // SAFETY: The C code destroys the cache after this.
-        unsafe { &*self.cache }
+    pub(crate) fn new(cache: Cache, remote: Option<Remote>, status: Arc<Status>) -> Self {
+        Self {
+            remote,
+            cache,
+            status,
+        }
     }
 
+    pub(crate) fn cache(&self) -> &Cache {
+        &self.cache
+    }
+
+    /// Returns the last error that the daemon reported, or the one from losing the connection.
     pub(crate) fn status(&self) -> Result {
-        self.remote.as_ref().map_or(Ok(()), Remote::status)
+        self.status.get()
     }
 
     /// Calls `lookup`, and if there is no such object, gets it with a request and tries again.
@@ -83,7 +97,7 @@ impl Provider {
         lookup: impl Fn(&Cache) -> Result<T>,
     ) -> Result<T> {
         let result = match (lookup(self.cache()), &self.remote) {
-            (Err(e), Some(remote)) if e == ENOENT => remote
+            (Err(e), Some(remote)) if e == ENOENT => self
                 .status()
                 .and_then(|()| remote.request(kind, data, target))
                 .and_then(|_| lookup(self.cache())),
@@ -105,7 +119,7 @@ impl Provider {
     /// Stores a blob, and tells the daemon about it.
     pub(crate) fn put_blob(&self, hash: &Hash, data: &[u8]) -> Result {
         self.cache().blobs().put_bytes(hash, data)?;
-        self.report_new(hash, RequestType::BLOB);
+        self.report_new(hash, RequestType::Blob);
         Ok(())
     }
 
@@ -158,13 +172,13 @@ impl Provider {
         let info = |size, is_blob| StatInfo {
             size,
             kind: if is_blob {
-                RequestType::BLOB
+                RequestType::Blob
             } else {
-                RequestType::OBJECT
+                RequestType::Object
             },
         };
         match (Self::object_or_blob_in(self.cache(), hash), &self.remote) {
-            (Err(e), Some(remote)) if e == ENOENT => remote
+            (Err(e), Some(remote)) if e == ENOENT => self
                 .status()
                 .and_then(|()| remote.request(message::FETCH_STAT, hash.as_bytes(), hash))
                 .map(|answer| info(answer.size, answer.is_blob)),
@@ -179,9 +193,9 @@ impl Provider {
             return;
         };
         let kind = match kind {
-            RequestType::BLOB => message::NEW_BLOB,
-            RequestType::TREE => message::NEW_TREE,
-            _ => message::NEW_OBJECT,
+            RequestType::Blob => message::NEW_BLOB,
+            RequestType::Tree => message::NEW_TREE,
+            RequestType::Object => message::NEW_OBJECT,
         };
         remote.report(kind, hash);
     }
@@ -192,52 +206,4 @@ impl Provider {
             remote.report(message::NOTIFY_USE, hash);
         }
     }
-}
-
-// The rest is what the C code uses; `provider.h` declares it.
-
-/// # Safety
-///
-/// `cache` and `sysfs` must be valid for as long as the result. `socket` must be a valid string, or
-/// null to only use the cache. `debugfs` must be a directory or null.
-#[no_mangle]
-unsafe extern "C" fn cas_provider_create(
-    cache: *const Cache,
-    sysfs: *mut Sysfs,
-    socket: *const c_char,
-    timeout_ms: c_int,
-    debugfs: *mut bindings::dentry,
-) -> *mut Provider {
-    let provider = || -> Result<_> {
-        let remote = if socket.is_null() {
-            None
-        } else {
-            let timeout_ms = u32::try_from(timeout_ms).unwrap_or(0);
-            // SAFETY: The caller promises this.
-            Some(unsafe { Remote::new(CStr::from_char_ptr(socket), timeout_ms, sysfs, debugfs) }?)
-        };
-        Ok(KBox::new(Provider { cache, remote }, GFP_KERNEL)?)
-    };
-    match provider() {
-        Ok(provider) => KBox::into_raw(provider),
-        Err(e) => e.to_ptr(),
-    }
-}
-
-/// # Safety
-///
-/// `provider` must come from `cas_provider_create()`, and must not be used after this.
-#[no_mangle]
-unsafe extern "C" fn cas_provider_destroy(provider: *mut Provider) {
-    // SAFETY: The caller promises that `provider` comes from `KBox::into_raw()`.
-    drop(unsafe { KBox::from_raw(provider) });
-}
-
-/// # Safety
-///
-/// `provider` must be valid.
-#[no_mangle]
-unsafe extern "C" fn cas_provider_check(provider: *const Provider) -> c_int {
-    // SAFETY: The caller promises that `provider` is valid.
-    to_errno(unsafe { (*provider).status() })
 }

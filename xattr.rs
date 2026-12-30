@@ -5,9 +5,12 @@
 //! Extended attributes, which are how user space gets and sets hashes.
 
 use crate::{
+    ctrl,
     dir,
-    ffi,
-    file,
+    file::{
+        self,
+        Operations, //
+    },
     git_dir,
     hash::Hash,
     node::{
@@ -17,11 +20,10 @@ use crate::{
     object::ObjectType, //
 };
 use kernel::{
-    bindings,
-    error::to_result,
-    fmt,
+    bindings, fmt,
     prelude::*,
     str::{
+        as_char_ptr_in_const_context,
         parse_int::ParseInt,
         BStr,
         CString, //
@@ -157,7 +159,7 @@ impl Target<'_> {
         let kind = node.kind();
 
         match name {
-            b"fs_status" => return Value::text(fmt!("{}", i32::from(node.is_fs_ready()))),
+            b"fs_status" => return Value::text(fmt!("1")),
             b"type" => return Value::text(fmt!("{}", kind.name())),
             _ if kind == ObjectType::CTRL => return Err(EOPNOTSUPP),
             _ => {}
@@ -299,25 +301,17 @@ unsafe fn make_special(node: &Node, dentry: *mut bindings::dentry, value: &[u8])
     unsafe {
         match kind {
             b"ctrl" | b"gitobj" if node.kind() != ObjectType::DIR => Err(ENOTDIR),
-            b"ctrl" => to_result(ffi::cas_ctrl_mnt(
-                dentry,
-                node.as_ptr(),
-                name.as_ptr(),
-                name.len(),
-            )),
+            b"ctrl" => ctrl::make(dentry, name),
             b"gitobj" => git_dir::make(dentry, name),
             _ => Err(EINVAL),
         }
     }
 }
 
-// The rest is what the C code uses; `node.h` declares it.
-
 /// # Safety
 ///
 /// This must only be called by the VFS.
-#[no_mangle]
-unsafe extern "C" fn cas_xattr_get(
+unsafe extern "C" fn get(
     _: *const bindings::xattr_handler,
     dentry: *mut bindings::dentry,
     inode: *mut bindings::inode,
@@ -329,7 +323,7 @@ unsafe extern "C" fn cas_xattr_get(
     // of this size.
     let result = unsafe {
         let node = Node::from_inode(inode);
-        to_result(ffi::casfs_helper_check(node.fs())).and_then(|()| {
+        node.provider().status().and_then(|()| {
             Target { node, dentry }
                 .get(CStr::from_char_ptr(name).to_bytes(), size == 0)?
                 .copy_to(buffer.cast(), size)
@@ -341,8 +335,7 @@ unsafe extern "C" fn cas_xattr_get(
 /// # Safety
 ///
 /// This must only be called by the VFS.
-#[no_mangle]
-unsafe extern "C" fn cas_xattr_set(
+unsafe extern "C" fn set(
     _: *const bindings::xattr_handler,
     _: *const bindings::mnt_idmap,
     dentry: *mut bindings::dentry,
@@ -356,7 +349,7 @@ unsafe extern "C" fn cas_xattr_set(
     // of this size, which is null to remove the attribute.
     let result = unsafe {
         let node = Node::from_inode(inode);
-        to_result(ffi::casfs_helper_check(node.fs())).and_then(|()| {
+        node.provider().status().and_then(|()| {
             let value = if buffer.is_null() {
                 &[]
             } else {
@@ -371,3 +364,21 @@ unsafe extern "C" fn cas_xattr_set(
     };
     crate::store::to_errno(result)
 }
+
+const fn handler(prefix: &'static CStr) -> Operations<bindings::xattr_handler> {
+    Operations::new(bindings::xattr_handler {
+        prefix: as_char_ptr_in_const_context(prefix),
+        get: Some(get),
+        set: Some(set),
+        // SAFETY: Zero is valid for all of the members.
+        ..unsafe { core::mem::zeroed() }
+    })
+}
+
+static HANDLER: Operations<bindings::xattr_handler> = handler(c"casfs.");
+
+/// The same attributes for whoever can only use those of users.
+static USER_HANDLER: Operations<bindings::xattr_handler> = handler(c"user.casfs_");
+
+pub(crate) static HANDLERS: Operations<[*const bindings::xattr_handler; 3]> =
+    Operations::new([HANDLER.as_ptr(), USER_HANDLER.as_ptr(), core::ptr::null()]);

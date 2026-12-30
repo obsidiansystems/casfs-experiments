@@ -111,7 +111,7 @@ fn format<'a>(buf: &'a mut [u8], args: kernel::fmt::Arguments<'_>) -> &'a [u8] {
     &buf[..len]
 }
 
-/// `struct cas_store`, a directory of files named by their hash.
+/// A directory of files named by their hash.
 pub(crate) struct Store {
     /// The directories for each value of the first three digits.
     dirs: KVVec<Path>,

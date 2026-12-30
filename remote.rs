@@ -11,32 +11,30 @@
 //! and now and then the question how the daemon is doing.
 
 use crate::{
-    ffi::{
-        self,
-        Sysfs, //
-    },
     hash::Hash,
     socket::Socket,
+    sysfs::Status,
     vfs::Path, //
 };
 use core::{
     ffi::c_void,
-    ptr::{
-        null_mut,
-        NonNull, //
-    }, //
+    ptr::NonNull, //
 };
 use kernel::{
     bindings,
+    debugfs::{
+        Dir,
+        Scope, //
+    },
     error::{
         from_err_ptr,
         to_result, //
     },
-    new_condvar, new_mutex,
+    fmt,
+    new_condvar,
+    new_mutex,
     prelude::*,
     rbtree::RBTree,
-    seq_file::SeqFile,
-    seq_print,
     str::{
         BStr,
         CString, //
@@ -59,6 +57,7 @@ use kernel::{
         Jiffies,
         Monotonic, //
     },
+    uaccess::UserSliceReader, //
 };
 
 /// The types of messages.
@@ -211,19 +210,11 @@ struct Shared {
     #[pin]
     news_changed: CondVar,
 
-    /// 0 or a negative error number.
-    status: Atomic<i32>,
-    sysfs: *mut Sysfs,
+    status: Arc<Status>,
     /// Set while unmounting.
     closing: Atomic<bool>,
     statistics: Statistics,
 }
-
-// SAFETY: `sysfs` can be used by any thread, and is valid for as long as the mount.
-unsafe impl Send for Shared {}
-
-// SAFETY: As above.
-unsafe impl Sync for Shared {}
 
 impl Shared {
     fn is_closing(&self) -> bool {
@@ -231,10 +222,9 @@ impl Shared {
     }
 
     fn set_status(&self, status: i32) {
-        let old = self.status.xchg(status, Relaxed);
+        let old = self.status.set(status);
         if old != status && !self.is_closing() {
-            // SAFETY: By the invariant of the mount this is valid.
-            unsafe { ffi::casfs_sysfs_notify_upstream_status(self.sysfs) };
+            self.status.notify();
             pr_info!("the status of the daemon changed from {old} to {status}\n");
         }
     }
@@ -595,26 +585,16 @@ pub(crate) struct Remote {
     /// These are `None` after they ended.
     receiver: Option<Thread>,
     reporter: Option<Thread>,
-    debugfs: *mut bindings::dentry,
+    debugfs: Option<Pin<KBox<Scope<Arc<Shared>>>>>,
 }
-
-// SAFETY: The directory in debugfs can be removed by any thread.
-unsafe impl Send for Remote {}
-
-// SAFETY: As above.
-unsafe impl Sync for Remote {}
 
 impl Remote {
     /// Connects to the daemon.
-    ///
-    /// # Safety
-    ///
-    /// `sysfs` must be valid for as long as this exists, and `debugfs` must be a directory or null.
-    pub(crate) unsafe fn new(
+    pub(crate) fn new(
         socket: &CStr,
         timeout_ms: u32,
-        sysfs: *mut Sysfs,
-        debugfs: *mut bindings::dentry,
+        status: Arc<Status>,
+        debugfs: &Dir,
     ) -> Result<Self> {
         let path = socket.to_bytes();
         let split = path.iter().rposition(|c| *c == b'/').map_or(0, |i| i + 1);
@@ -636,8 +616,7 @@ impl Remote {
                 timeout: msecs_to_jiffies(timeout_ms).max(1),
                 news <- new_mutex!(KVec::new()),
                 news_changed <- new_condvar!(),
-                status: Atomic::new(0),
-                sysfs,
+                status,
                 closing: Atomic::new(false),
                 statistics: Statistics::new(),
             }),
@@ -648,7 +627,7 @@ impl Remote {
             shared,
             receiver: None,
             reporter: None,
-            debugfs: null_mut(),
+            debugfs: None,
         };
         let shared: *const Shared = &*this.shared;
         // SAFETY: `drop()` waits for the threads before it drops its reference.
@@ -657,14 +636,19 @@ impl Remote {
         to_result(this.shared.connect_error.load(Relaxed))?;
         // SAFETY: As above.
         this.reporter = Some(unsafe { Thread::new(c"casfs_report", shared, report_main) }?);
-        // SAFETY: `drop()` removes this before it drops its reference.
-        this.debugfs = unsafe { create_debugfs(debugfs, shared) };
+        let data = this.shared.clone();
+        this.debugfs = Some(KBox::pin_init(
+            debugfs.scope(Ok::<_, Error>(data), c"provider", |shared, dir| {
+                dir.read_write_callback_file(
+                    c"message_stats",
+                    shared,
+                    &show_statistics,
+                    &reset_statistics,
+                );
+            }),
+            GFP_KERNEL,
+        )?);
         Ok(this)
-    }
-
-    /// Returns the last error that the daemon reported, or the one from losing the connection.
-    pub(crate) fn status(&self) -> Result {
-        to_result(self.shared.status.load(Relaxed))
     }
 
     /// Makes a request, for which there are at most a few kilobytes of `data`. `target` is what to
@@ -710,8 +694,8 @@ impl Remote {
 
 impl Drop for Remote {
     fn drop(&mut self) {
-        // SAFETY: This is null or a directory that `new()` created.
-        unsafe { bindings::debugfs_remove(self.debugfs) };
+        // This does not need to be shown anymore.
+        self.debugfs = None;
 
         {
             // With the lock, the thread cannot start to wait in between.
@@ -729,98 +713,26 @@ impl Drop for Remote {
     }
 }
 
-/// # Safety
-///
-/// `parent` must be a directory or null, and `shared` must be valid until the result is removed.
-unsafe fn create_debugfs(
-    parent: *mut bindings::dentry,
-    shared: *const Shared,
-) -> *mut bindings::dentry {
-    if parent.is_null() {
-        return null_mut();
-    }
-    // SAFETY: The arguments are valid. The functions of debugfs accept errors of each other.
-    unsafe {
-        let dir = bindings::debugfs_create_dir(c"provider".as_char_ptr(), parent);
-        bindings::debugfs_create_file_full(
-            c"message_stats".as_char_ptr(),
-            0o644,
-            dir,
-            shared.cast_mut().cast(),
-            core::ptr::null(),
-            &STATISTICS_OPS.0,
-        );
-        dir
-    }
-}
-
-/// The operations are only read, but they contain pointers, so Rust does not let threads share them.
-struct FileOperations(bindings::file_operations);
-
-// SAFETY: This is never changed.
-unsafe impl Sync for FileOperations {}
-
-static STATISTICS_OPS: FileOperations = FileOperations(bindings::file_operations {
-    open: Some(statistics_open),
-    read: Some(bindings::seq_read),
-    write: Some(statistics_reset),
-    llseek: Some(bindings::seq_lseek),
-    release: Some(bindings::single_release),
-    // SAFETY: Zero is valid for all of the members.
-    ..unsafe { core::mem::zeroed() }
-});
-
-/// # Safety
-///
-/// This must be called for a file of [`create_debugfs`].
-unsafe extern "C" fn statistics_open(
-    inode: *mut bindings::inode,
-    file: *mut bindings::file,
-) -> c_int {
-    // SAFETY: The caller promises this, so the inode has a pointer to a `Shared`.
-    unsafe { bindings::single_open(file, Some(statistics_show), (*inode).i_private) }
-}
-
-/// # Safety
-///
-/// This must be called for a file that [`statistics_open`] opened.
-unsafe extern "C" fn statistics_show(m: *mut bindings::seq_file, _: *mut c_void) -> c_int {
-    // SAFETY: The caller promises this. The `Shared` is valid for as long as the file exists.
-    let (m, statistics) = unsafe {
-        let shared = (*m).private.cast::<Shared>();
-        (SeqFile::from_raw(m), &(*shared).statistics)
-    };
-
-    seq_print!(m, "--- CASFS Provider Protocol Wire Audit ---\n");
+fn show_statistics(shared: &Arc<Shared>, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    let statistics = &shared.statistics;
+    writeln!(f, "--- CASFS Provider Protocol Wire Audit ---")?;
     for (kind, name) in message::NAMES {
         let count = statistics.messages[usize::from(kind)].load(Relaxed);
-        seq_print!(m, "{name:<22} (0x{kind:02x}) : {count}\n");
+        writeln!(f, "{name:<22} (0x{kind:02x}) : {count}")?;
     }
-    seq_print!(m, "\n--- CASFS Provider Error Counters ---\n");
+    writeln!(f, "\n--- CASFS Provider Error Counters ---")?;
     for (name, count) in [
         ("send_err_comm", &statistics.send_errors),
         ("send_err_timeout", &statistics.send_timeouts),
         ("fetch_timeouts", &statistics.fetch_timeouts),
         ("fetch_failures", &statistics.fetch_failures),
     ] {
-        seq_print!(m, "{name:<22} : {}\n", count.load(Relaxed));
+        writeln!(f, "{name:<22} : {}", count.load(Relaxed))?;
     }
-    0
+    Ok(())
 }
 
-/// # Safety
-///
-/// This must be called for a file that [`statistics_open`] opened.
-unsafe extern "C" fn statistics_reset(
-    file: *mut bindings::file,
-    _: *const c_char,
-    count: usize,
-    _: *mut bindings::loff_t,
-) -> isize {
-    // SAFETY: The caller promises this.
-    unsafe {
-        let m = (*file).private_data.cast::<bindings::seq_file>();
-        (*(*m).private.cast::<Shared>()).statistics.reset();
-    }
-    count as isize
+fn reset_statistics(shared: &Arc<Shared>, _: &mut UserSliceReader) -> Result {
+    shared.statistics.reset();
+    Ok(())
 }

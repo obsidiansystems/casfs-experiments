@@ -9,7 +9,6 @@
 
 use crate::{
     dir,
-    ffi::RequestType,
     file::{
         self,
         Operations, //
@@ -25,6 +24,7 @@ use crate::{
         Node, //
     },
     object::ObjectType,
+    provider::RequestType,
     signal::BlockedSignals, //
 };
 use core::ptr::null_mut;
@@ -218,7 +218,7 @@ unsafe fn make_object(dentry: *mut bindings::dentry) -> Result {
         };
         let parent = Node::from_inode((*(*dentry).d_parent).d_inode);
         let info = parent.provider().stat(&hash)?;
-        let is_blob = info.kind == RequestType::BLOB;
+        let is_blob = info.kind == RequestType::Blob;
         let size = if is_blob {
             git::exported_size(info.size)
         } else {
@@ -231,7 +231,7 @@ unsafe fn make_object(dentry: *mut bindings::dentry) -> Result {
             new.node().lock().set_object();
         }
         (*new.node().inode()).__bindgen_anon_3.i_fop = FILE_OPERATIONS.as_ptr();
-        dir::create(dentry, new, || {})
+        dir::create(dentry, new, None)
     }
 }
 
@@ -319,19 +319,11 @@ static FILE_OPERATIONS: Operations<bindings::file_operations> =
 /// `parent` must be the dentry of a directory of this file system, and the caller must hold its
 /// inode lock.
 pub(crate) unsafe fn make(parent: *mut bindings::dentry, name: &[u8]) -> Result {
-    // SAFETY: The caller promises this. If the function finds a dentry, it takes a reference.
+    // SAFETY: The caller promises this.
     unsafe {
-        let dentry = from_err_ptr(bindings::lookup_one(
-            &raw const bindings::nop_mnt_idmap,
-            &mut crate::vfs::qstr(name),
-            parent,
-        ))?;
-        let result = if dir::is_positive(dentry) {
-            Err(EEXIST)
-        } else {
+        dir::make_named(parent, name, |dentry| {
             dir::make_dir(dentry, ObjectType::GIT_OBJECTS_DIR, None)
-        };
-        bindings::dput(dentry);
-        result
+        })
     }
+    .map(drop)
 }

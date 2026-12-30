@@ -22,7 +22,7 @@ use kernel::{
 /// The length of a hash in hexadecimal.
 pub(crate) const HEX_LEN: usize = 2 * sha1::DIGEST_SIZE;
 
-/// `struct cas_hash`, the SHA-1 hash that names an object.
+/// The SHA-1 hash that names an object.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Hash {
@@ -155,8 +155,3 @@ const fn known(hex: &[u8]) -> Hash {
         None => panic!("invalid hash"),
     }
 }
-
-// The rest is what the C code uses; `hash.h` declares it.
-
-#[no_mangle]
-static cas_empty_dir_hash: Hash = Hash::EMPTY_DIR;

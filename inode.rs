@@ -6,20 +6,43 @@
 
 use crate::{
     dir,
-    ffi,
     file::{
         self,
         Operations, //
     },
     git_dir,
     hash::Hash,
+    mount::Mount,
     node::Node,
-    object::ObjectType, //
+    object::ObjectType,
+    tap::Access, //
 };
 use kernel::{
     bindings,
-    prelude::*, //
+    prelude::*,
+    sync::SetOnce, //
 };
+
+/// Allocates an inode, which nothing else uses before it is unlocked.
+///
+/// # Safety
+///
+/// `sb` must be the super block of a mount of this file system.
+unsafe fn new_locked(sb: *mut bindings::super_block) -> Result<*mut bindings::inode> {
+    // SAFETY: The caller promises this. The number is not used yet, so the inode is new.
+    unsafe {
+        let mount = Mount::of(sb);
+        let inode = bindings::iget_locked(sb, mount.next_inode());
+        if inode.is_null() {
+            return Err(ENOMEM);
+        }
+        let now = bindings::inode_set_ctime_current(inode);
+        bindings::inode_set_mtime_to_ts(inode, now);
+        bindings::inode_set_atime_to_ts(inode, now);
+        ((*inode).i_uid, (*inode).i_gid) = mount.owner();
+        Ok(inode)
+    }
+}
 
 /// An inode that is not in a directory yet.
 ///
@@ -56,10 +79,7 @@ impl NewInode {
         let mode = (file_type | permissions.unwrap_or(default) & !bindings::S_IFMT) as u16;
 
         // SAFETY: The caller promises that `sb` is valid.
-        let inode = unsafe { ffi::cas_new_inode_locked(sb) };
-        if inode.is_null() {
-            return Err(ENOMEM);
-        }
+        let inode = unsafe { new_locked(sb) }?;
         // SAFETY: This is a new inode of this file system that nothing else uses before it is
         // unlocked. The operations are never changed.
         unsafe {
@@ -107,6 +127,32 @@ impl NewInode {
         Ok(Self(inode))
     }
 
+    /// Makes an inode that is not part of any object, with operations of its own.
+    ///
+    /// # Safety
+    ///
+    /// `sb` must be the super block of a mount of this file system. The operations must be valid
+    /// for such an inode, and never change.
+    pub(crate) unsafe fn control(
+        sb: *mut bindings::super_block,
+        mode: bindings::umode_t,
+        inode_operations: *const bindings::inode_operations,
+        file_operations: *const bindings::file_operations,
+    ) -> Result<Self> {
+        // SAFETY: The caller promises this. Nothing else uses the inode before it is unlocked.
+        unsafe {
+            let inode = new_locked(sb)?;
+            Node::init(inode, ObjectType::CTRL, &Hash::ZERO, 0);
+            bindings::set_nlink(inode, 1);
+            (*inode).i_mode = mode;
+            (*inode).i_op = inode_operations;
+            (*inode).__bindgen_anon_3.i_fop = file_operations;
+            bindings::unlock_new_inode(inode);
+            // INVARIANT: This is the reference from above.
+            Ok(Self(inode))
+        }
+    }
+
     pub(crate) fn node(&self) -> &Node {
         // SAFETY: By the type invariant this is valid.
         unsafe { Node::from_inode(self.0) }
@@ -141,9 +187,14 @@ pub(crate) unsafe extern "C" fn getattr(
         let inode = (*dentry).d_inode;
         let node = Node::from_inode(inode);
         // This keeps the size from changing before the access is recorded.
-        let _lock = node.lock();
+        let node = node.lock();
         bindings::generic_fillattr(idmap, request_mask, inode, stat);
-        ffi::cas_tap_getattr(dentry);
+        // Directories do not have a hash that would be of use here.
+        if node.kind() != ObjectType::DIR {
+            node.mount()
+                .tap()
+                .record_locked(Access::Stat, &node, dentry);
+        }
         (*stat).blksize = (*(*inode).i_sb).s_blocksize as u32;
         (*stat).blocks = ((*stat).size as u64).div_ceil(512);
     }
@@ -187,7 +238,11 @@ unsafe extern "C" fn get_link(
         Ok(())
     };
     // SAFETY: The dentry is that of the link, which is locked.
-    unsafe { ffi::cas_tap_symlink_read(dentry) };
+    unsafe {
+        node.mount()
+            .tap()
+            .record_locked(Access::ReadLink, &node, dentry)
+    };
     match result {
         // This stays until the inode is destroyed.
         Ok(()) => node.link(),
@@ -203,42 +258,105 @@ static SYMLINK_INODE_OPERATIONS: Operations<bindings::inode_operations> =
         ..unsafe { core::mem::zeroed() }
     });
 
-// The rest is what the C code uses; `node.h` declares it.
+/// The memory that inodes are allocated from.
+pub(crate) struct Cache(*mut bindings::kmem_cache);
+
+// SAFETY: A `struct kmem_cache` can be used by any thread.
+unsafe impl Send for Cache {}
+
+// SAFETY: As above.
+unsafe impl Sync for Cache {}
+
+/// The pointer in the only [`Cache`]. It is valid for as long as there can be mounts.
+static CACHE: SetOnce<usize> = SetOnce::new();
+
+/// Returns the pointer in the only [`Cache`].
+fn cache() -> *mut bindings::kmem_cache {
+    core::ptr::with_exposed_provenance_mut(CACHE.copy().unwrap_or(0))
+}
 
 /// # Safety
 ///
-/// `sb` must be the super block of a mount of this file system, and `hash` must be valid.
-#[no_mangle]
-unsafe extern "C" fn cas_new_node(
-    sb: *mut bindings::super_block,
-    kind: ObjectType,
-    hash: *const Hash,
-    size: u64,
-    mode: bindings::umode_t,
-) -> *mut bindings::inode {
-    let mode = (mode != 0).then_some(u32::from(mode));
-    // SAFETY: The caller promises this.
-    match unsafe { NewInode::new(sb, kind, &*hash, size as i64, mode) } {
-        Ok(inode) => inode.into_raw(),
-        Err(e) => e.to_ptr(),
+/// `inode` must be new memory from the [`Cache`].
+unsafe extern "C" fn init_once(inode: *mut c_void) {
+    // SAFETY: The caller promises this, and an inode comes first.
+    unsafe { bindings::inode_init_once(inode.cast()) };
+}
+
+impl Cache {
+    /// This must only be called once.
+    pub(crate) fn new() -> Result<Self> {
+        let mut args = bindings::kmem_cache_args {
+            ctor: Some(init_once),
+            ..Default::default()
+        };
+        // SAFETY: The arguments are valid.
+        let cache = unsafe {
+            bindings::__kmem_cache_create_args(
+                c"casfs_inode".as_char_ptr(),
+                Node::SIZE as u32,
+                &mut args,
+                bindings::SLAB_RECLAIM_ACCOUNT | bindings::SLAB_ACCOUNT,
+            )
+        };
+        if cache.is_null() {
+            return Err(ENOMEM);
+        }
+        CACHE.populate(cache.expose_provenance());
+        Ok(Self(cache))
+    }
+}
+
+impl Drop for Cache {
+    fn drop(&mut self) {
+        // SAFETY: There are no mounts anymore. The VFS may still wait before it frees some inodes.
+        unsafe {
+            bindings::rcu_barrier();
+            bindings::kmem_cache_destroy(self.0);
+        }
     }
 }
 
 /// # Safety
 ///
-/// This must only be called by the VFS.
-#[no_mangle]
-unsafe extern "C" fn cas_destroy_inode(inode: *mut bindings::inode) {
+/// This and the functions below must only be called by the VFS, for a super block or an inode of
+/// this file system.
+pub(crate) unsafe extern "C" fn alloc(sb: *mut bindings::super_block) -> *mut bindings::inode {
+    // SAFETY: The VFS passes a valid super block, and the cache is valid.
+    unsafe {
+        let lru = &raw mut (*sb).s_inode_lru;
+        let inode: *mut bindings::inode =
+            bindings::kmem_cache_alloc_lru_noprof(cache(), lru, bindings::GFP_KERNEL).cast();
+        if !inode.is_null() {
+            // The VFS can still fail to initialize this.
+            Node::set_unused(inode);
+            Mount::of(sb).count_inodes(1);
+        }
+        inode
+    }
+}
+
+/// # Safety
+///
+/// See [`alloc`].
+pub(crate) unsafe extern "C" fn destroy(inode: *mut bindings::inode) {
     // SAFETY: The VFS passes an inode of this file system that nothing else uses anymore.
     let node = unsafe { Node::from_inode(inode) };
     let kind = node.kind();
-    // The others do not have this memory initialized.
-    if kind == ObjectType::CTRL {
-        return;
+    if kind != ObjectType::UNUSED {
+        let mut node = node.lock();
+        if kind.is_file() {
+            file::free(&mut node);
+        }
+        node.free();
     }
-    let mut node = node.lock();
-    if kind.is_file() {
-        file::free(&mut node);
-    }
-    node.free();
+    node.mount().count_inodes(-1);
+}
+
+/// # Safety
+///
+/// See [`alloc`]. The file system may not be mounted anymore.
+pub(crate) unsafe extern "C" fn free(inode: *mut bindings::inode) {
+    // SAFETY: The VFS passes memory from `alloc()` that nothing uses anymore.
+    unsafe { bindings::kmem_cache_free(cache(), inode.cast()) };
 }

@@ -8,9 +8,9 @@
 //! same format, but only the content of blobs.
 
 use crate::{
-    ffi::RequestType,
     hash::Hash,
     provider::Provider,
+    provider::RequestType,
     store::{
         Scratch,
         Store, //
@@ -84,16 +84,16 @@ pub(crate) fn import(provider: &Provider, path: &Path, hash: &Hash) -> Result {
     let kind = match &start {
         b"bl" => {
             import_blob(blobs, &mut reader, hash)?;
-            RequestType::BLOB
+            RequestType::Blob
         }
         b"tr" => {
             import_as_is(objects, path, hash)?;
-            RequestType::TREE
+            RequestType::Tree
         }
         // "commit" and "tag"
         b"co" | b"ta" => {
             import_as_is(objects, path, hash)?;
-            RequestType::OBJECT
+            RequestType::Object
         }
         _ => return Err(EINVAL),
     };

@@ -14,13 +14,11 @@ use crate::{
     vfs::Path, //
 };
 use kernel::{
-    bindings,
     prelude::*,
     str::CString,
     sync::Arc, //
 };
 
-/// `struct cas_cache`
 pub(crate) struct Cache {
     /// The content of files.
     blobs: Store,
@@ -33,7 +31,7 @@ pub(crate) struct Cache {
 }
 
 impl Cache {
-    fn new(dir: &CStr, scratch_name: &CStr) -> Result<Self> {
+    pub(crate) fn new(dir: &CStr, scratch_name: &CStr) -> Result<Self> {
         let root =
             Path::open_dir(dir).inspect_err(|e| pr_err!("failed to resolve '{dir}': {e:?}\n"))?;
         let scratch = Arc::new(ScratchDir::new(&root, scratch_name.to_bytes())?, GFP_KERNEL)?;
@@ -57,70 +55,17 @@ impl Cache {
         &self.objects
     }
 
+    /// Returns the directory that the stores are in.
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Returns the name of the directory for files that are not finished yet.
+    pub(crate) fn scratch_name(&self) -> &CStr {
+        &self.scratch_name
+    }
+
     pub(crate) fn aris(&self) -> &Store {
         &self.aris
     }
-}
-
-// The rest is what the C code uses; `cache.h` declares it.
-
-/// # Safety
-///
-/// The arguments must be valid strings.
-#[no_mangle]
-unsafe extern "C" fn cas_cache_create(
-    dir: *const c_char,
-    scratch_name: *const c_char,
-) -> *mut Cache {
-    // SAFETY: The caller promises that these are valid strings.
-    let cache = unsafe { Cache::new(CStr::from_char_ptr(dir), CStr::from_char_ptr(scratch_name)) };
-    match cache.and_then(|cache| Ok(KBox::new(cache, GFP_KERNEL)?)) {
-        Ok(cache) => KBox::into_raw(cache),
-        Err(e) => e.to_ptr(),
-    }
-}
-
-/// # Safety
-///
-/// `cache` must come from `cas_cache_create()`, and must not be used after this.
-#[no_mangle]
-unsafe extern "C" fn cas_cache_destroy(cache: *mut Cache) {
-    // SAFETY: The caller promises that `cache` comes from `KBox::into_raw()`.
-    drop(unsafe { KBox::from_raw(cache) });
-}
-
-/// # Safety
-///
-/// `cache` must be valid.
-#[no_mangle]
-unsafe extern "C" fn cas_cache_blobs(cache: *const Cache) -> *const Store {
-    // SAFETY: The caller promises that `cache` is valid.
-    unsafe { &(*cache).blobs }
-}
-
-/// # Safety
-///
-/// `cache` must be valid.
-#[no_mangle]
-unsafe extern "C" fn cas_cache_objects(cache: *const Cache) -> *const Store {
-    // SAFETY: The caller promises that `cache` is valid.
-    unsafe { &(*cache).objects }
-}
-
-/// # Safety
-///
-/// `cache` must be valid.
-#[no_mangle]
-unsafe extern "C" fn cas_cache_root(cache: *const Cache) -> *const bindings::path {
-    // SAFETY: The caller promises that `cache` is valid.
-    unsafe { (*cache).root.as_ptr() }
-}
-
-/// # Safety
-///
-/// `cache` must be valid.
-#[no_mangle]
-unsafe extern "C" fn cas_cache_scratch_name(cache: *const Cache) -> *const c_char {
-    // SAFETY: The caller promises that `cache` is valid.
-    unsafe { (*cache).scratch_name.as_char_ptr() }
 }

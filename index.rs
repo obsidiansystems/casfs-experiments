@@ -6,10 +6,7 @@
 
 use crate::{
     hash::Hash,
-    node::{
-        Locked,
-        Node, //
-    },
+    node::Node,
     object::ObjectType, //
 };
 use core::cmp::Ordering;
@@ -88,12 +85,7 @@ impl Child {
 }
 
 /// The entries of a directory.
-///
-/// C code has a `struct rb_root` in its place.
-#[repr(transparent)]
 pub(crate) struct Index(RBTree<Name, Child>);
-
-const _: () = assert!(size_of::<Index>() == size_of::<kernel::bindings::rb_root>());
 
 impl Index {
     pub(crate) fn new() -> Self {
@@ -148,15 +140,4 @@ impl Index {
         }
         Hash::from_digest(sha1.finish())
     }
-}
-
-// The rest is what the C code uses; `node.h` declares it.
-
-/// # Safety
-///
-/// The caller must hold the lock of `dir`, and `hash` must be valid for writes.
-#[no_mangle]
-unsafe extern "C" fn cas_dir_names_hash(dir: *mut Node, hash: *mut Hash) {
-    // SAFETY: The caller promises this.
-    unsafe { hash.write(Locked::borrow(&*dir).names_hash()) };
 }

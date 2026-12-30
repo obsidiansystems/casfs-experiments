@@ -7,7 +7,6 @@ casfs.mod*
 .tmp_versions/
 modules.order
 Module.symvers
-version.h
 git-version
 .vscode
 ctrl/tap/test/a.out

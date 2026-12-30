@@ -10,10 +10,6 @@
 
 use crate::{
     dir,
-    ffi::{
-        self,
-        RequestType, //
-    },
     hash::Hash,
     inode,
     node::{
@@ -22,9 +18,13 @@ use crate::{
         Node, //
     },
     object::ObjectType,
-    provider::MAX_ARI_LEN,
+    provider::{
+        RequestType,
+        MAX_ARI_LEN, //
+    },
     signal::BlockedSignals,
     store::to_errno,
+    tap::Access,
     vfs::{
         OwnedFile,
         Path, //
@@ -315,7 +315,13 @@ pub(crate) unsafe extern "C" fn open(
             if flags & bindings::O_APPEND != 0 {
                 (*file).f_pos = node.size();
             }
-            ffi::cas_tap_open(file, read_only);
+            let access = if read_only {
+                Access::OpenRead
+            } else {
+                Access::OpenWrite
+            };
+            let dentry = bindings::file_dentry(file);
+            node.mount().tap().record_locked(access, &node, dentry);
             if !node.is_dirty() {
                 node.provider().report_use(&node.hash());
             }
@@ -659,8 +665,13 @@ unsafe extern "C" fn setattr(
             bindings::mark_inode_dirty(node.inode());
 
             {
-                let _node = node.lock();
-                ffi::cas_tap_attr_change(dentry);
+                let node = node.lock();
+                // Without a name, nothing else can see this.
+                if !(*dentry).d_hash.pprev.is_null() {
+                    node.mount()
+                        .tap()
+                        .record_locked(Access::ChangeAttributes, &node, dentry);
+                }
             }
             if changed {
                 dir::file_changed(node);
@@ -867,6 +878,6 @@ pub(crate) fn snapshot(node: &Node) -> Result {
     node.set_backing(None);
     node.set_dirtiness(0);
     node.set_content(&hash, size);
-    node.provider().report_new(&hash, RequestType::BLOB);
+    node.provider().report_new(&hash, RequestType::Blob);
     Ok(())
 }

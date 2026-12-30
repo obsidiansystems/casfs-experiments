@@ -12,7 +12,6 @@
 
 use crate::{
     deeptree::DeepTree,
-    ffi,
     file::{
         InodeLock,
         Operations, //
@@ -29,6 +28,7 @@ use crate::{
     },
     object::ObjectType,
     store::to_errno,
+    tap::Access,
     tree::{
         self,
         Tree, //
@@ -41,7 +41,10 @@ use core::{
 };
 use kernel::{
     bindings,
-    error::to_result,
+    error::{
+        from_err_ptr,
+        to_result, //
+    },
     prelude::*,
     sync::{
         barrier,
@@ -422,7 +425,7 @@ pub(crate) unsafe fn set_deep_tree(dentry: *mut bindings::dentry, hash: &Hash) -
     Ok(())
 }
 
-/// Puts a new inode in a directory. `record` runs while the directory is locked.
+/// Puts a new inode in a directory, and records that if `access` is set.
 ///
 /// # Safety
 ///
@@ -431,7 +434,7 @@ pub(crate) unsafe fn set_deep_tree(dentry: *mut bindings::dentry, hash: &Hash) -
 pub(crate) unsafe fn create(
     dentry: *mut bindings::dentry,
     new: NewInode,
-    record: impl FnOnce(),
+    access: Option<Access>,
 ) -> Result {
     // SAFETY: The caller promises this. The entry is in the index for as long as it is in the
     // directory, which has a reference to the inode.
@@ -442,9 +445,45 @@ pub(crate) unsafe fn create(
         dir.add_entry(name_of(dentry), new.node())?;
         bindings::d_make_persistent(dentry, new.into_raw());
         dir.touch();
-        record();
+        if let Some(access) = access {
+            let node = node_of(dentry);
+            node.mount().tap().record(access, node, dentry, None);
+        }
     }
     Ok(())
+}
+
+/// Looks up `name` in a directory, and calls `make` for the dentry if it does not exist.
+///
+/// # Safety
+///
+/// `parent` must be the dentry of a directory of this file system, and the caller must hold its
+/// inode lock. `make` must make the dentry positive, or fail.
+pub(crate) unsafe fn make_named(
+    parent: *mut bindings::dentry,
+    name: &[u8],
+    make: impl FnOnce(*mut bindings::dentry) -> Result,
+) -> Result<Dentry> {
+    // SAFETY: The caller promises this. If the function finds a dentry, it takes a reference.
+    unsafe {
+        let dentry = from_err_ptr(bindings::lookup_one(
+            &raw const bindings::nop_mnt_idmap,
+            &mut crate::vfs::qstr(name),
+            parent,
+        ))?;
+        let result = if is_positive(dentry) {
+            Err(EEXIST)
+        } else {
+            make(dentry)
+        };
+        match result {
+            Ok(()) => Ok(Dentry::from_raw(dentry)),
+            Err(e) => {
+                bindings::dput(dentry);
+                Err(e)
+            }
+        }
+    }
 }
 
 /// Finishes an operation that makes something in a directory.
@@ -479,13 +518,13 @@ unsafe extern "C" fn create_file(
     };
     // SAFETY: The VFS passes a negative dentry in a directory of this file system that is locked.
     unsafe {
-        if let Err(e) = to_result(ffi::casfs_helper_check(Node::from_inode(dir).fs())) {
+        if let Err(e) = Node::from_inode(dir).provider().status() {
             return e.to_errno();
         }
         let mode = Some(u32::from(mode));
         let result = NewInode::new((*dir).i_sb, kind, &Hash::EMPTY_FILE, 0, mode).and_then(|new| {
             new.node().lock().set_loaded(true);
-            create(dentry, new, || {})
+            create(dentry, new, None)
         });
         to_errno(created(dentry, result))
     }
@@ -506,7 +545,7 @@ pub(crate) unsafe fn make_dir(
         let new = NewInode::new((*dentry).d_sb, kind, &Hash::EMPTY_DIR, EMPTY_SIZE, mode);
         let result = new.and_then(|new| {
             new.node().lock().set_loaded(true);
-            create(dentry, new, || ffi::cas_tap_mkdir(dentry))
+            create(dentry, new, Some(Access::MakeDir))
         });
         created(dentry, result)
     }
@@ -545,7 +584,7 @@ unsafe extern "C" fn mknod(
     };
     // SAFETY: The VFS passes a negative dentry in a directory of this file system that is locked.
     unsafe {
-        if let Err(e) = to_result(ffi::casfs_helper_check(Node::from_inode(dir).fs())) {
+        if let Err(e) = Node::from_inode(dir).provider().status() {
             return e.to_errno();
         }
         let result = kind
@@ -560,7 +599,7 @@ unsafe extern "C" fn mknod(
                 let mode = Some(u32::from(mode));
                 NewInode::new((*dir).i_sb, kind, &Hash::ZERO, 0, mode)
             })
-            .and_then(|new| create(dentry, new, || {}));
+            .and_then(|new| create(dentry, new, None));
         if result.is_err() {
             bindings::d_drop(dentry);
         }
@@ -582,7 +621,7 @@ unsafe extern "C" fn symlink(
     // and a string.
     unsafe {
         let fs = Node::from_inode(dir);
-        if let Err(e) = to_result(ffi::casfs_helper_check(fs.fs())) {
+        if let Err(e) = fs.provider().status() {
             return e.to_errno();
         }
         let make = || {
@@ -592,7 +631,7 @@ unsafe extern "C" fn symlink(
             let size = bytes.len() as i64;
             let new = NewInode::new((*dir).i_sb, ObjectType::SYMLINK, &hash, size, None)?;
             new.node().lock().set_link(link_target(bytes)?);
-            create(dentry, new, || ffi::cas_tap_symlink(dentry, target))
+            create(dentry, new, Some(Access::Symlink))
         };
         to_errno(created(dentry, make()))
     }
@@ -612,7 +651,7 @@ pub(crate) unsafe extern "C" fn link(
         let node = node_of(source);
         let parent = (*dentry).d_parent;
         let make = || {
-            to_result(ffi::casfs_helper_check(node.fs()))?;
+            node.provider().status()?;
             // These are not part of any object.
             if node.kind() == ObjectType::CTRL {
                 return Err(EPERM);
@@ -627,7 +666,8 @@ pub(crate) unsafe extern "C" fn link(
             }
             dir.touch();
             bindings::mark_inode_dirty(node.inode());
-            ffi::cas_tap_link(source, dentry);
+            let tap = node.mount().tap();
+            tap.record(Access::Link, node, dentry, Some(source));
             drop(dir);
             changed(parent);
             Ok(())
@@ -654,7 +694,9 @@ unsafe fn remove(dentry: *mut bindings::dentry) -> Result {
             .inspect_err(|_| pr_err!("a file is not in the index of its directory\n"))?;
         unlinked(node);
         dir.touch();
-        ffi::cas_tap_unlink(dentry);
+        node.mount()
+            .tap()
+            .record(Access::Unlink, node, dentry, None);
         bindings::d_make_discardable(dentry);
         drop(dir);
         changed(parent);
@@ -763,9 +805,11 @@ unsafe fn rename_locked(old: *mut bindings::dentry, new: *mut bindings::dentry) 
         let mut dirs = Both::lock(node_of(old_parent), node_of(new_parent));
         load(dirs.old_dir(), old_parent)?;
         load(dirs.new_dir(), new_parent)?;
-        ffi::cas_tap_rename(old, new);
 
         let node = node_of(old);
+        node.mount()
+            .tap()
+            .record(Access::Rename, node, new, Some(old));
         let replaced = is_positive(new).then(|| node_of(new));
         dirs.old_dir().remove_entry(name_of(old), node)?;
         let add = |dir: &mut Locked<'_>| {
@@ -825,7 +869,15 @@ pub(crate) unsafe extern "C" fn rename(
     // SAFETY: The VFS passes a file and maybe one to replace, which are in directories of this
     // file system, and holds the locks.
     to_errno(unsafe {
-        if is_empty(new) {
+        // What controls the mount is not part of any object, and neither can be what is there.
+        let nodes = [
+            node_of(old),
+            node_of((*old).d_parent),
+            node_of((*new).d_parent),
+        ];
+        if nodes.iter().any(|node| node.kind() == ObjectType::CTRL) {
+            Err(EPERM)
+        } else if is_empty(new) {
             rename_locked(old, new)
         } else {
             Err(ENOTEMPTY)
@@ -917,7 +969,10 @@ unsafe extern "C" fn iterate(
     unsafe {
         // It may have got another hash since it was opened.
         match load_open(file) {
-            Ok(_dir) => ffi::cas_tap_readdir(file),
+            Ok(mut dir) => {
+                let tap = dir.node().mount().tap();
+                tap.record_list(&mut dir, bindings::file_dentry(file));
+            }
             Err(e) => return e.to_errno(),
         }
         let result = bindings::dcache_readdir(file, context);
@@ -967,7 +1022,7 @@ unsafe extern "C" fn revalidate(
         if !(&raw const (*dentry).d_inode).read_volatile().is_null() {
             return 1;
         }
-        if flags & ffi::casfs_helper_lookup_rcu != 0 {
+        if flags & bindings::LOOKUP_RCU != 0 {
             let parent = (&raw const (*dentry).d_parent).read_volatile();
             let dir = (&raw const (*parent).d_inode).read_volatile();
             if dir.is_null() || can_appear_in(Node::from_inode(dir)) {
@@ -981,8 +1036,7 @@ unsafe extern "C" fn revalidate(
     }
 }
 
-#[no_mangle]
-static casfs_dentry_operations: Operations<bindings::dentry_operations> =
+pub(crate) static DENTRY_OPERATIONS: Operations<bindings::dentry_operations> =
     Operations::new(bindings::dentry_operations {
         d_revalidate: Some(revalidate),
         // SAFETY: Zero is valid for all of the members.

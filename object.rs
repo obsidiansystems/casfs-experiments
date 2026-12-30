@@ -4,9 +4,7 @@
 
 use kernel::prelude::*;
 
-/// `enum cas_object_type`
-///
-/// This is not a Rust `enum`, because the values come from C.
+/// The type of an inode. User space gets these numbers.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ObjectType(c_uint);
@@ -35,6 +33,8 @@ impl ObjectType {
     pub(crate) const GIT_OBJECTS_DIR: Self = Self(8);
     pub(crate) const GIT_OBJECT_DIR: Self = Self(9);
     pub(crate) const CTRL: Self = Self(10);
+    /// An inode that is not initialized.
+    pub(crate) const UNUSED: Self = Self(c_uint::MAX);
 
     pub(crate) fn raw(self) -> c_uint {
         self.0

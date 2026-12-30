@@ -6,12 +6,9 @@
 
 use crate::{
     cache::Cache,
-    ffi::{
-        self,
-        Fs, //
-    },
     hash::Hash,
     index::Index,
+    mount::Mount,
     object::ObjectType,
     provider::Provider,
     store::Store,
@@ -24,23 +21,28 @@ use core::{
 use kernel::{
     bindings,
     prelude::*,
+    static_lock_class,
     types::Opaque, //
 };
 
-/// `struct cas_node`, which C code uses as well.
+/// An inode with what this file system needs to know about it.
 #[repr(C)]
 struct Data {
     inode: bindings::inode,
     kind: ObjectType,
     lock: bindings::mutex,
-    ctrl_kind: c_uint,
+
+    /// Protects both hashes, and the size with them.
     hash_lock: bindings::spinlock_t,
     hash: Hash,
     commit_hash: Hash,
     debug: bool,
+    /// Not part of the hash of the directory.
     is_excluded: bool,
     is_loaded: bool,
     backend: u8,
+    /// The number of changes in a directory or below since its hash was computed. The hash is
+    /// valid if this is 0.
     dirtiness: bindings::atomic_t,
 
     /// The entries of a directory.
@@ -78,16 +80,11 @@ pub(crate) enum Backend {
     Ari,
 }
 
-/// `cas_type_blob`
+// The numbers of [`Backend`] that user space knows. There is one more for trees, which only
+// directories have.
 const BACKEND_BLOB: u8 = 0;
-
-/// `cas_type_tree`
 const BACKEND_TREE: u8 = 1;
-
-/// `cas_type_object`
 const BACKEND_OBJECT: u8 = 2;
-
-/// `cas_type_ari`
 const BACKEND_ARI: u8 = 3;
 
 impl Node {
@@ -96,7 +93,7 @@ impl Node {
     /// `inode` must be an inode of this file system, and there must be a reference to it for `'a`.
     pub(crate) unsafe fn from_inode<'a>(inode: *const bindings::inode) -> &'a Self {
         const { assert!(offset_of!(Data, inode) == 0) };
-        // SAFETY: The caller promises that this is the first member of a `struct cas_node`.
+        // SAFETY: The caller promises that this is the first member of a `Data`.
         unsafe { &*inode.cast() }
     }
 
@@ -113,14 +110,13 @@ impl Node {
         unsafe { &raw mut (*self.data()).inode }
     }
 
-    pub(crate) fn fs(&self) -> *mut Fs {
-        // SAFETY: An inode has a super block, and that of this file system has an `Fs`.
-        unsafe { (*(*self.inode()).i_sb).s_fs_info.cast() }
+    pub(crate) fn mount(&self) -> &Mount {
+        // SAFETY: The file system stays mounted for as long as there are inodes.
+        unsafe { Mount::of((*self.inode()).i_sb) }
     }
 
     pub(crate) fn provider(&self) -> &Provider {
-        // SAFETY: This is valid for as long as there are inodes.
-        unsafe { &*ffi::casfs_helper_provider(self.fs()) }
+        self.mount().provider()
     }
 
     pub(crate) fn blobs(&self) -> &Store {
@@ -157,12 +153,6 @@ impl Node {
     pub(crate) fn mode(&self) -> bindings::umode_t {
         // SAFETY: The inode is valid, and this can change at any time.
         unsafe { (&raw const (*self.inode()).i_mode).read_volatile() }
-    }
-
-    /// Returns whether mounting has finished.
-    pub(crate) fn is_fs_ready(&self) -> bool {
-        // SAFETY: This is valid for as long as there are inodes.
-        unsafe { ffi::casfs_helper_ready(self.fs()) }
     }
 
     pub(crate) fn is_loaded(&self) -> bool {
@@ -228,6 +218,19 @@ impl Node {
         self.hashes().0
     }
 
+    /// Marks memory for an inode as not initialized.
+    ///
+    /// # Safety
+    ///
+    /// `inode` must be memory for an inode of this file system that nothing else uses.
+    pub(crate) unsafe fn set_unused(inode: *mut bindings::inode) {
+        // SAFETY: The caller promises this.
+        unsafe { (&raw mut (*inode.cast::<Data>()).kind).write(ObjectType::UNUSED) };
+    }
+
+    /// The size of the memory for an inode, which starts with a `struct inode`.
+    pub(crate) const SIZE: usize = size_of::<Data>();
+
     /// Initializes everything but the inode itself.
     ///
     /// # Safety
@@ -239,7 +242,10 @@ impl Node {
         hash: &Hash,
         size: i64,
     ) {
-        let is_internal = kind == ObjectType::GIT_OBJECTS_DIR || kind == ObjectType::GIT_OBJECT_DIR;
+        let is_internal = matches!(
+            kind,
+            ObjectType::GIT_OBJECTS_DIR | ObjectType::GIT_OBJECT_DIR | ObjectType::CTRL
+        );
         let is_special = kind == ObjectType::FIFO || kind == ObjectType::SOCKET;
         let backend = match kind {
             ObjectType::COMMIT => BACKEND_OBJECT,
@@ -265,7 +271,18 @@ impl Node {
             (&raw mut (*data).generation).write(0);
             (&raw mut (*data).ari).write(core::ptr::null());
             (&raw mut (*data).link).write(core::ptr::null_mut());
-            ffi::casfs_helper_init_locks(inode.cast(), kind.is_dir());
+            bindings::__spin_lock_init(
+                &raw mut (*data).hash_lock,
+                c"casfs_hash".as_char_ptr(),
+                static_lock_class!().as_ptr(),
+            );
+            // The locks of files are taken while that of a directory is held.
+            let (name, class) = if kind.is_dir() {
+                (c"casfs_dir", static_lock_class!())
+            } else {
+                (c"casfs_file", static_lock_class!())
+            };
+            bindings::__mutex_init(&raw mut (*data).lock, name.as_char_ptr(), class.as_ptr());
             bindings::i_size_write(inode, size);
         }
     }
@@ -295,7 +312,12 @@ impl Node {
     /// Sets the times of the last change to now.
     pub(crate) fn touch(&self) {
         // SAFETY: The inode is valid.
-        unsafe { ffi::casfs_helper_touch(self.inode()) };
+        unsafe {
+            let now = bindings::current_time(self.inode());
+            bindings::inode_set_mtime_to_ts(self.inode(), now);
+            bindings::inode_set_ctime_to_ts(self.inode(), now);
+            bindings::mark_inode_dirty(self.inode());
+        }
     }
 
     pub(crate) fn lock(&self) -> Locked<'_> {
@@ -309,7 +331,12 @@ impl Node {
     /// nothing takes both in the other order.
     pub(crate) fn lock_second(&self) -> Locked<'_> {
         // SAFETY: The lock is valid.
-        unsafe { ffi::casfs_helper_lock_second(self.as_ptr()) };
+        unsafe {
+            bindings::mutex_lock_nested(
+                &raw mut (*self.data()).lock,
+                bindings::SINGLE_DEPTH_NESTING,
+            )
+        };
         // INVARIANT: The lock was just taken.
         Locked(self)
     }
@@ -338,16 +365,6 @@ impl Drop for Locked<'_> {
 }
 
 impl<'a> Locked<'a> {
-    /// Uses the lock that C code holds.
-    ///
-    /// # Safety
-    ///
-    /// The caller must hold the lock for as long as the result is used.
-    pub(crate) unsafe fn borrow(node: &'a Node) -> core::mem::ManuallyDrop<Self> {
-        // INVARIANT: The caller promises this, and it is not dropped, so it is not unlocked.
-        core::mem::ManuallyDrop::new(Self(node))
-    }
-
     /// Returns the inode, for longer than this holds its lock.
     pub(crate) fn node(&self) -> &'a Node {
         self.0
@@ -447,7 +464,7 @@ impl<'a> Locked<'a> {
     pub(crate) fn set_ari(&mut self, ari: Option<KVec<u8>>) {
         let node = self.0.data();
         let (ari, backend) = match ari {
-            // C code frees this with `kfree()`, which only needs the pointer.
+            // `kfree()` only needs the pointer.
             Some(ari) => (ari.into_raw_parts().0.cast(), BACKEND_ARI),
             None => (core::ptr::null_mut(), BACKEND_BLOB),
         };
@@ -511,32 +528,5 @@ impl<'a> Locked<'a> {
     pub(crate) fn generation(&self) -> u32 {
         // SAFETY: By the type invariant nothing else changes this.
         unsafe { (*self.0.data()).generation }
-    }
-}
-
-/// Checks that C code uses the same layout.
-#[no_mangle]
-extern "C" fn cas_node_check_layout() -> c_int {
-    let rust = [
-        size_of::<Data>(),
-        offset_of!(Data, kind),
-        offset_of!(Data, lock),
-        offset_of!(Data, hash),
-        offset_of!(Data, is_loaded),
-        offset_of!(Data, dirtiness),
-        offset_of!(Data, index),
-        offset_of!(Data, names_hash),
-        offset_of!(Data, backing),
-        offset_of!(Data, ari),
-        offset_of!(Data, link),
-    ];
-    let mut c = [0; 11];
-    // SAFETY: The function writes this many numbers.
-    unsafe { ffi::casfs_helper_node_layout(c.as_mut_ptr()) };
-    if rust == c {
-        0
-    } else {
-        pr_err!("struct cas_node differs: {rust:?} and {c:?}\n");
-        EINVAL.to_errno()
     }
 }

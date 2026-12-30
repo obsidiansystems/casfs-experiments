@@ -13,7 +13,7 @@ CASFS is the file-system layer of [ABFS (Another Build File Service)](https://gi
 
 ## Compatibility
 
-This branch is being converted to Rust,
+The kernel module in this branch is written in Rust,
 and only works with the kernel in the `casfs` branch of <https://github.com/Ericson2314/linux>,
 which has the Rust interfaces that it needs.
 The kernel has to be built with `CONFIG_RUST`, `CONFIG_ZLIB_DEFLATE=y`, and `CONFIG_CRYPTO_LIB_SHA1=y`,
@@ -66,7 +66,7 @@ This is done via the `casfs.ctrl` attribute of the directory, the value used def
 to create under the input directory and the control interface tree will be populated.
 
 ```shell
-setfattr -n casfs.ctrl /mnt/casfs/chroot -v .ctrl
+setfattr -n casfs.ctrl /mnt/casfs/chroot -v ctrl:.ctrl
 
 tree /mnt/casfs/chroot/.ctrl/
 /mnt/casfs/chroot/.ctrl/
@@ -75,25 +75,24 @@ tree /mnt/casfs/chroot/.ctrl/
 ```
 
 #### Tap
-The tap control interface allows a process to record all file-system activity associated with a
-program session.  This is accomplished by opening a temporary file off the tap control directory,
-once the file is open any file-system access of the CASFS will be written to the unnamed temporary
-file associated with the program session until the user ends the tap by lseek-ing to `SEEK_HOLE`.
-The user can then read the results by lseek-ing back to the start of the file and reading the data.
+A process can record how its process group uses files.
+To start, it makes a temporary file in the `tap` directory.
+Reading that returns a record for each use of a file, and waits if there is none yet.
+The format of the records is in [`api/tapping`](api/tapping).
 
 ```c
-setpgid(0,0);
-fd = open(".ctrl/tap", O_TMPFILE | O_RDWR | O_EXCL, S_IRUSR | S_IWUSR);
+setpgid(0, 0);
+fd = open(".ctrl/tap", O_TMPFILE | O_RDWR, 0600);
 
-// Run programs...
+/* Run programs, and read from fd at the same time. */
 
-// End session
-end = lseek(fd, 0, SEEK_HOLE);
-(void)lseek(fd, 0, SEEK_SET);
-
-// Read data
-read(fd, buf, end);
+/* When they are done, reading returns 0 after the last record. */
+ioctl(fd, _IO('C', 1));
 ```
+
+If a record could not be kept, reading fails with `ENOSPC`,
+because what follows would not be complete.
+There can be `casfs_max_tap_entries` records in a mount that were not read yet.
 
 For a complete example, see the `casfsapi tap` command in
 [`api/cmd/tap`](api/cmd/tap) and the Go implementation in
@@ -108,20 +107,22 @@ For a complete example, see the `casfsapi tap` command in
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). New files must carry the license
-header that matches their location (see [License](#license) below). Kernel C code
-follows the Linux kernel coding style: `make install-hooks` installs git
-hooks that run `clang-format` and `third_party/linux/scripts/checkpatch.pl`.
+header that matches their location (see [License](#license) below). The Rust code
+has to be formatted by `rustfmt` with the `.rustfmt.toml` of the kernel, and
+have no warnings with `make CLIPPY=1`. The tests in C follow the Linux kernel
+coding style: `make install-hooks` installs git hooks that run `clang-format`
+and `third_party/linux/scripts/checkpatch.pl` on them.
 Go code must be `gofmt`-clean and pass `go vet`.
 
 ## License
 
 This repository contains code under two licenses.
 
-* The Linux kernel module and everything else outside `api/` (the C
-  sources, `Kconfig`, `Makefile`, `ctrl/`, build scripts and tests) are
+* The Linux kernel module and everything else outside `api/` (the Rust
+  sources, `Kconfig`, `Makefile`, build scripts and tests) are
   licensed under the GNU General Public License, version 2 only (SPDX
   `GPL-2.0`); see [LICENSE](LICENSE).
-* `ctrl/inode.c` is adapted from the Linux kernel's `fs/ramfs/inode.c`
+* `ctrl.rs` is adapted from the Linux kernel's `fs/ramfs/inode.c`
   (Copyright (C) 2000 Linus Torvalds, 2000 Transmeta Corp.) and keeps its
   upstream notice.
 * The Go user-space API and CLI under [`api/`](api/) are licensed under the
