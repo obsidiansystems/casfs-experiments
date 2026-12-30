@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0
 # Copyright (C) 2023 Google LLC
 
-SHELL := /bin/bash
+SHELL := bash
 
 FIRST_MAKEFILE := $(abspath $(firstword $(MAKEFILE_LIST)))
 THIS_MAKEFILE := $(abspath $(lastword $(MAKEFILE_LIST)))
