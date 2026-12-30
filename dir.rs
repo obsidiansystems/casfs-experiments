@@ -43,7 +43,10 @@ use kernel::{
     bindings,
     error::to_result,
     prelude::*,
-    sync::rcu,
+    sync::{
+        barrier,
+        rcu, //
+    },
     task::Task, //
 };
 
@@ -178,6 +181,9 @@ pub(crate) unsafe fn changed(mut dentry: *mut bindings::dentry) {
             }
             let node = Node::from_inode(inode);
             node.add_dirtiness(1);
+            // If this gets the parent from before a rename, whoever hashes the new one after that
+            // sees that this directory is dirty. This belongs to the barrier in `hash_one()`.
+            barrier::smp_mb(barrier::Full);
             let parent = (&raw const (*dentry).d_parent).read_volatile();
             if parent == dentry || node.is_excluded() {
                 break;
@@ -225,6 +231,8 @@ fn hash_one(dentry: &Dentry) -> Result {
     let mut dir = node.lock();
     // SAFETY: This is its dentry.
     unsafe { load(&mut dir, dentry.as_ptr()) }?;
+    // This belongs to the barrier in `changed()`.
+    barrier::smp_mb(barrier::Full);
     if dir
         .index()
         .iter()
@@ -786,6 +794,9 @@ unsafe fn rename_locked(old: *mut bindings::dentry, new: *mut bindings::dentry) 
             unlinked(replaced);
             bindings::d_make_discardable(new);
         }
+        // The VFS would only do this later. Until then, a change below `old` would make the parent
+        // that it had before dirty, and the hash of the new one would not get it.
+        bindings::d_move(old, new);
         drop(dirs);
 
         changed(old_parent);

@@ -289,6 +289,7 @@ static int cas_init_fs_context(struct fs_context *fc)
 struct file_system_type cas_fs_type = {
 	.owner = THIS_MODULE,
 	.name = "casfs",
+	.fs_flags = FS_RENAME_DOES_D_MOVE,
 	.init_fs_context = cas_init_fs_context,
 	.parameters = casfs_fs_parameters,
 	.kill_sb = cas_kill_super,
