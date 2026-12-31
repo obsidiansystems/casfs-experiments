@@ -34,7 +34,7 @@ Changes can go on in the meantime.
 It subtracts the number from before it hashed a directory,
 so that what changed later is hashed in the next pass.
 
-Two things make this work, and `tests/dir_stress.c` tests them:
+Two things make this work, and `tests/programs/src/bin/dir_stress.rs` tests them:
 
 * Only the task that has the lock of a directory reads the number that it subtracts.
 * Renaming a directory moves its dentry before it marks the new parent.

@@ -1,0 +1,16 @@
+[package]
+name = "casfs-tests"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-2.0"
+publish = false
+
+[dependencies]
+libc = "0.2"
+
+# These programs fork, and a panic must never return into the parent's code.
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
