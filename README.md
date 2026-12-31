@@ -59,6 +59,11 @@ After compiling and inserting the kernel module, run `tests/run_tests.sh` to
 confirm basic functionality is available. The tests mount CASFS and use
 `sudo`, so run them on a test machine.
 
+`tests/programs` has programs that stress CASFS or print what it does,
+which shows whether two versions behave the same.
+Build them with `cargo build --release` in that directory.
+Each one says at the top of its source how to use it.
+
 ### Control Interface
 The CASFS contains a control interface allowing users to interface with the file system.  In order
 to use the control interface the user needs to identify a directory to attach the control interface.
@@ -109,9 +114,9 @@ For a complete example, see the `casfsapi tap` command in
 See [CONTRIBUTING.md](CONTRIBUTING.md). New files must carry the license
 header that matches their location (see [License](#license) below). The Rust code
 has to be formatted by `rustfmt` with the `.rustfmt.toml` of the kernel, and
-have no warnings with `make CLIPPY=1`. The tests in C follow the Linux kernel
-coding style: `make install-hooks` installs git hooks that run `clang-format`
-and `third_party/linux/scripts/checkpatch.pl` on them.
+have no warnings with `make CLIPPY=1`. The programs in
+`tests/programs` are formatted by `cargo fmt`,
+and should have no warnings with `cargo clippy`.
 Go code must be `gofmt`-clean and pass `go vet`.
 
 ## License
